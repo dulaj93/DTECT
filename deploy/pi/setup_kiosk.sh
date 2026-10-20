@@ -1,9 +1,9 @@
 #!/bin/bash
 # ─────────────────────────────────────────────────────────────────────────────
-# ATB — Kiosk setup for Raspberry Pi
+# D-TECT — Kiosk setup for Raspberry Pi
 #
 # Turns the Pi into a single-purpose appliance: on boot it goes straight into a
-# locked, fullscreen browser showing ONLY the ATB web app. No desktop, no tabs,
+# locked, fullscreen browser showing ONLY the D-TECT web app. No desktop, no tabs,
 # no address bar, no way to browse elsewhere.
 #
 # Run ONCE on the Pi, as root:
@@ -11,7 +11,7 @@
 #     sudo KIOSK_BROWSER=cog bash deploy/pi/setup_kiosk.sh   # lighter WPE WebKit engine
 #
 # Best on Raspberry Pi OS **Lite** (no desktop) so tty1 is free for the kiosk.
-# Requires the backend service (atb.service) — install it first with:
+# Requires the backend service (dtect.service) — install it first with:
 #     sudo bash deploy/pi/setup_pi.sh
 # ─────────────────────────────────────────────────────────────────────────────
 set -e
@@ -28,7 +28,7 @@ KIOSK_BROWSER="${KIOSK_BROWSER:-chromium}"   # chromium (default) | cog | auto
 KIOSK_URL="${KIOSK_URL:-http://localhost:8000}"
 
 echo "============================================"
-echo " ATB v5 — Kiosk Setup"
+echo " D-TECT — Kiosk Setup"
 echo " Install dir : $INSTALL_DIR"
 echo " Kiosk user  : $PI_USER (uid $PI_UID)"
 echo " Browser     : $KIOSK_BROWSER"
@@ -47,7 +47,7 @@ case "$KIOSK_BROWSER" in
 esac
 systemctl enable seatd >/dev/null 2>&1 || true
 
-chmod +x "$INSTALL_DIR/atb-kiosk.sh"
+chmod +x "$INSTALL_DIR/dtect-kiosk.sh"
 
 # ── 2. Disable console/screen blanking (kiosk should never sleep) ─────────────
 echo "[2/4] Disabling screen blanking..."
@@ -59,14 +59,14 @@ for CMDLINE in /boot/firmware/cmdline.txt /boot/cmdline.txt; do
 done
 
 # ── 3. Install the kiosk systemd service ──────────────────────────────────────
-echo "[3/4] Installing atb-kiosk.service..."
-SERVICE_FILE="/etc/systemd/system/atb-kiosk.service"
+echo "[3/4] Installing dtect-kiosk.service..."
+SERVICE_FILE="/etc/systemd/system/dtect-kiosk.service"
 cat > "$SERVICE_FILE" << EOF
 [Unit]
-Description=ATB Kiosk (fullscreen locked browser)
+Description=D-TECT Kiosk (fullscreen locked browser)
 # Start after the backend and the login/seat services are ready.
-After=atb.service systemd-user-sessions.service seatd.service
-Wants=atb.service
+After=dtect.service systemd-user-sessions.service seatd.service
+Wants=dtect.service
 
 [Service]
 Type=simple
@@ -83,7 +83,7 @@ Environment=XDG_RUNTIME_DIR=/run/user/$PI_UID
 Environment=KIOSK_BROWSER=$KIOSK_BROWSER
 Environment=KIOSK_URL=$KIOSK_URL
 # cage runs our launcher as its single fullscreen client.
-ExecStart=/usr/bin/cage -- $INSTALL_DIR/atb-kiosk.sh
+ExecStart=/usr/bin/cage -- $INSTALL_DIR/dtect-kiosk.sh
 Restart=always
 RestartSec=3
 
@@ -96,17 +96,17 @@ echo "[4/4] Enabling boot-to-kiosk..."
 # Boot to the multi-user (console) target; the service grabs tty1 for the kiosk.
 systemctl set-default graphical.target >/dev/null 2>&1 || systemctl set-default multi-user.target
 systemctl daemon-reload
-systemctl enable atb-kiosk.service
-systemctl restart atb-kiosk.service || true
+systemctl enable dtect-kiosk.service
+systemctl restart dtect-kiosk.service || true
 
 echo ""
 echo "============================================"
 echo " Kiosk installed."
 echo ""
-echo " Status : sudo systemctl status atb-kiosk"
-echo " Logs   : journalctl -u atb-kiosk -f"
-echo " Stop   : sudo systemctl stop atb-kiosk"
-echo " Disable: sudo systemctl disable atb-kiosk"
+echo " Status : sudo systemctl status dtect-kiosk"
+echo " Logs   : journalctl -u dtect-kiosk -f"
+echo " Stop   : sudo systemctl stop dtect-kiosk"
+echo " Disable: sudo systemctl disable dtect-kiosk"
 echo ""
 echo " Switch engine later, e.g. to the lighter WPE browser:"
 echo "   sudo KIOSK_BROWSER=cog bash deploy/pi/setup_kiosk.sh"

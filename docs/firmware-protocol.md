@@ -1,7 +1,7 @@
-# ATB v5 relay controller: firmware protocol
+# D-TECT relay controller: firmware protocol
 
-Firmware: `firmware/atb_controller/atb_controller.ino` (Arduino Mega 2560)
-Identifier: `ATB-CTRL v2`
+Firmware: `firmware/dtect_controller/dtect_controller.ino` (Arduino Mega 2560)
+Identifier: `DTECT-CTRL v2`
 
 ## Link
 
@@ -16,7 +16,7 @@ Identifier: `ATB-CTRL v2`
 | Blank lines | Ignored, no reply |
 
 Opening the serial port resets the Mega (DTR auto-reset). The host must wait for
-`OK READY ATB-CTRL v2` (about 1–2 s after opening) before sending commands.
+`OK READY DTECT-CTRL v2` (about 1–2 s after opening) before sending commands.
 
 ## Unsolicited lines
 
@@ -24,7 +24,7 @@ These are the only lines the firmware sends without being asked:
 
 | Line | When |
 |---|---|
-| `OK READY ATB-CTRL v2` | After boot/reset. All relays and supply are OFF. |
+| `OK READY DTECT-CTRL v2` | After boot/reset. All relays and supply are OFF. |
 | `ERR WATCHDOG` | The watchdog tripped and turned everything OFF (see below). |
 
 The host should treat either as "all outputs are now OFF".
@@ -33,7 +33,7 @@ The host should treat either as "all outputs are now OFF".
 
 | Command | Success reply | Effect |
 |---|---|---|
-| `PING` | `OK ATB-CTRL v2` | Nothing. Feeds the watchdog (heartbeat). |
+| `PING` | `OK DTECT-CTRL v2` | Nothing. Feeds the watchdog (heartbeat). |
 | `ROUTE A <a1> <a2>` | `OK ROUTE A <a1> <a2>` | Opens all 40 relays, waits 50 ms, then closes a1, a2, RL33, RL34 one at a time, 20 ms apart. `a1` = 1–16, `a2` = 17–32. |
 | `ROUTE B <b>` | `OK ROUTE B <b>` | Opens all 40 relays, waits 50 ms, then closes b, RL35, RL36 one at a time, 20 ms apart. `b` = 37–40. |
 | `OPEN` | `OK OPEN` | All 40 measurement relays OFF. **Does not change the supply** (use `SUPPLY OFF`). |
@@ -102,7 +102,7 @@ Measurement relays: pin HIGH = relay ON.
    So the worst case is 4 measurement relays + 1 supply relay.
 5. **Safe boot.** In `setup()` every output pin is latched to its OFF level
    *before* it becomes an output, so neither the relays nor an active-low supply
-   module see a glitch at reset. Then `OK READY ATB-CTRL v2` is printed.
+   module see a glitch at reset. Then `OK READY DTECT-CTRL v2` is printed.
 6. **Watchdog**, see next section.
 
 Not enforced by firmware (host's job): the order of SUPPLY vs ROUTE. The host
@@ -131,7 +131,7 @@ The input-voltage module is an 8-channel relay board selecting the taps of the
 with `SUPPLY_ENABLED = false` and every `SUPPLY` command replies
 `ERR SUPPLY_NOT_CONFIGURED`.
 
-The configuration sits in one marked block near the top of `atb_controller.ino`:
+The configuration sits in one marked block near the top of `dtect_controller.ino`:
 
 ```cpp
 const bool SUPPLY_ENABLED = false;
@@ -177,11 +177,11 @@ Steps to enable:
 
 1. Upload the sketch, open **Tools → Serial Monitor**.
 2. Set the baud rate to **115200** and the line ending to **Newline** (or "Both NL & CR").
-3. The monitor resets the board on open; you should see `OK READY ATB-CTRL v2`.
+3. The monitor resets the board on open; you should see `OK READY DTECT-CTRL v2`.
 4. Type commands and check the replies:
 
 ```
-PING                 -> OK ATB-CTRL v2
+PING                 -> OK DTECT-CTRL v2
 STATUS               -> OK STATUS route=NONE supply=OFF phase=0 wd=1234
 ROUTE A 3 20         -> OK ROUTE A 3 20        (RL3, RL20, RL33, RL34 click on)
 STATUS               -> OK STATUS route=A 3 20 supply=OFF phase=1 wd=850

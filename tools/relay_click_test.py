@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Step through every relay route on the ATB controller (firmware atb_controller v2).
+"""Step through every relay route on the D-TECT controller (firmware dtect_controller v2).
 
 For bench bring-up: closes one route at a time so you can watch each relay and
-its LED, using the same protocol the app uses. Stop the ATB app first — only
+its LED, using the same protocol the app uses. Stop the D-TECT app first — only
 one program can use the serial port.
 
     python tools/relay_click_test.py COM5            # A routes 1+17 … 16+32 (all 32 + gates 33/34), then B 37 … 40 (+ gates 35/36)

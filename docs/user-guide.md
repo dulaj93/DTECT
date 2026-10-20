@@ -1,4 +1,4 @@
-# ATB v5 — User guide
+# D-TECT — User guide
 
 ## Operator: testing units
 

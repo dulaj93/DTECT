@@ -1,11 +1,11 @@
 #!/bin/bash
 # ─────────────────────────────────────────────────────────────────────────────
-# ATB v5 — Raspberry Pi setup (backend service)
+# D-TECT — Raspberry Pi setup (backend service)
 #
 #   sudo bash deploy/pi/setup_pi.sh
 #
 # Installs system packages, USB permissions (meters + controller), a Python
-# virtualenv with the backend requirements, and the atb.service systemd unit
+# virtualenv with the backend requirements, and the dtect.service systemd unit
 # that starts the app on boot at http://<pi>:8000.
 # Then, for the touchscreen kiosk:  sudo bash deploy/pi/setup_kiosk.sh
 # ─────────────────────────────────────────────────────────────────────────────
@@ -20,7 +20,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 PI_USER="${SUDO_USER:-pi}"
 
 echo "============================================"
-echo " ATB v5 — Raspberry Pi setup"
+echo " D-TECT — Raspberry Pi setup"
 echo " Project : $ROOT"
 echo " User    : $PI_USER"
 echo "============================================"
@@ -48,16 +48,16 @@ if [ ! -f "$ROOT/config/settings.json" ]; then
 fi
 
 echo "[5/5] systemd service..."
-cat > /etc/systemd/system/atb.service << EOF
+cat > /etc/systemd/system/dtect.service << EOF
 [Unit]
-Description=ATB v5 After-Assembling Test Bench
+Description=D-TECT transformer test bench
 After=network.target
 
 [Service]
 Type=simple
 User=$PI_USER
 WorkingDirectory=$ROOT
-ExecStart=$ROOT/.venv/bin/python -m uvicorn atb.main:app --app-dir $ROOT/backend --host 0.0.0.0 --port 8000
+ExecStart=$ROOT/.venv/bin/python -m uvicorn dtect.main:app --app-dir $ROOT/backend --host 0.0.0.0 --port 8000
 Restart=on-failure
 RestartSec=3
 StandardOutput=journal
@@ -67,16 +67,16 @@ StandardError=journal
 WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
-systemctl enable atb
-systemctl restart atb
+systemctl enable dtect
+systemctl restart dtect
 
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 echo ""
 echo "============================================"
-echo " Done. ATB runs at  http://${IP:-localhost}:8000"
+echo " Done. D-TECT runs at  http://${IP:-localhost}:8000"
 echo ""
-echo " Status : sudo systemctl status atb"
-echo " Logs   : journalctl -u atb -f"
+echo " Status : sudo systemctl status dtect"
+echo " Logs   : journalctl -u dtect -f"
 echo " Kiosk  : sudo bash deploy/pi/setup_kiosk.sh"
 echo ""
 echo " Log out/in (or reboot) once so serial access (dialout) applies."

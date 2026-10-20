@@ -1,4 +1,4 @@
-# ATB v5 backend — same list on Windows and Raspberry Pi
+# D-TECT backend — same list on Windows and Raspberry Pi
 fastapi>=0.115
 uvicorn[standard]>=0.30
 pydantic>=2.7

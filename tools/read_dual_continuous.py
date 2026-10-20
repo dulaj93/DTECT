@@ -27,9 +27,9 @@ from datetime import datetime
 
 import hid
 
-# The driver lives in the backend package (backend/atb/hardware/ut61).
+# The driver lives in the backend package (backend/dtect/hardware/ut61).
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend"))
-from atb.hardware.ut61 import UT61EPLUS  # noqa: E402
+from dtect.hardware.ut61 import UT61EPLUS  # noqa: E402
 
 # Known USB-HID bridges used by the UNI-T "+" DMM family.
 BRIDGES = {

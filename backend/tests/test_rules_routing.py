@@ -2,8 +2,8 @@ import math
 
 import pytest
 
-from atb.domain.routing import Route, RoutingError, route_a, route_b
-from atb.domain.rules import check_ordering, compute_expected, compute_ratio, evaluate
+from dtect.domain.routing import Route, RoutingError, route_a, route_b
+from dtect.domain.rules import check_ordering, compute_expected, compute_ratio, evaluate
 
 
 def test_ratio_scales_expected_voltage():

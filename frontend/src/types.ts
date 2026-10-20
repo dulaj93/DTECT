@@ -1,4 +1,4 @@
-// Mirrors the backend models (backend/atb/domain/recipe.py, engine/runner.py).
+// Mirrors the backend models (backend/dtect/domain/recipe.py, engine/runner.py).
 
 export interface Tap {
   label: string;

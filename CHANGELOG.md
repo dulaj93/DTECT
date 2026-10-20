@@ -1,8 +1,9 @@
 # Changelog
 
-## 5.0.0 — 2026-10-21
+## 1.0.0 — 2026-10-21 — D-TECT
 
-Complete rebuild of the After-Assembling Test Bench application (v4 archived in
+First release under the name **D-TECT** (Dulaj's Transformer Evaluation & Check Tool):
+a complete rebuild of the After-Assembling Test Bench application, developed as "ATB v5" (v4 archived in
 `03_Build/_archive/AA_atb_v4_2026-10-21`).
 
 ### New

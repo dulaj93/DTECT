@@ -37,11 +37,11 @@ export default function StatusBar() {
 
   return (
     <header className="no-print h-16 shrink-0 bg-slate-950 text-white flex items-center gap-3 px-4">
-      <div className="flex items-center gap-3 w-[180px]">
-        <div className="w-10 h-10 rounded-xl bg-brand-500 flex items-center justify-center font-black text-lg">A</div>
+      <div className="flex items-center gap-3 w-[230px]">
+        <div className="w-10 h-10 rounded-xl bg-brand-500 flex items-center justify-center font-black text-lg">D</div>
         <div className="leading-tight">
-          <div className="font-bold">ATB Test Bench</div>
-          <div className="text-xs text-slate-400">{bench?.simulated ? "SIMULATOR" : "After-assembly test"}</div>
+          <div className="font-bold">D-TECT</div>
+          <div className="text-xs text-slate-400">{bench?.simulated ? "SIMULATOR" : "Transformer Evaluation & Check"}</div>
         </div>
       </div>
 

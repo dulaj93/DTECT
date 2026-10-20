@@ -1,9 +1,9 @@
 import pytest
 
-from atb.domain.recipe import Recipe, Tap, Winding
-from atb.domain.routing import RoutingError
-from atb.domain.sequence import auto_assign_relays, build_steps, generate_rules, validate_recipe
-from atb.storage import recipes as store
+from dtect.domain.recipe import Recipe, Tap, Winding
+from dtect.domain.routing import RoutingError
+from dtect.domain.sequence import auto_assign_relays, build_steps, generate_rules, validate_recipe
+from dtect.storage import recipes as store
 
 
 def make_recipe(primary_taps=1, secondaries=2) -> Recipe:

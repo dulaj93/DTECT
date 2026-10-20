@@ -4,7 +4,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
-# Node (frontend sources only; the built app in backend/atb/web/ IS committed for the Pi)
+# Node (frontend sources only; the built app in backend/dtect/web/ IS committed for the Pi)
 frontend/node_modules/
 frontend/.vite/
 

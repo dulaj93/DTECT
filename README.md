@@ -1,4 +1,4 @@
-# ATB v5 — After-Assembling Test Bench
+# D-TECT — Dulaj's Transformer Evaluation & Check Tool
 
 No-load test application for assembled transformers. It switches the transformer's
 leads to a voltmeter through the bench relay card, applies the input voltage,
@@ -10,8 +10,8 @@ and on a **Raspberry Pi** with a 10" touchscreen in kiosk mode (production).
 | | |
 |---|---|
 | Backend | Python 3.11+ · FastAPI · pyserial (relay controller) · hidapi (UT61B+ meters) |
-| Frontend | React 18 · TypeScript · Vite · Tailwind (built into `backend/atb/web/`, so the Pi needs no Node.js) |
-| Controller | Arduino Mega 2560, firmware `firmware/atb_controller` |
+| Frontend | React 18 · TypeScript · Vite · Tailwind (built into `backend/dtect/web/`, so the Pi needs no Node.js) |
+| Controller | Arduino Mega 2560, firmware `firmware/dtect_controller` |
 | Storage | JSON files — recipes in `recipes/`, results in `data/results/` (no database) |
 
 ---
@@ -33,8 +33,8 @@ The browser opens at http://localhost:8000.
 ### Raspberry Pi (kiosk)
 
 ```bash
-git clone <this repo> ~/ATB && cd ~/ATB
-sudo bash deploy/pi/setup_pi.sh      # packages, USB permissions, venv, atb.service
+git clone <this repo> ~/DTECT && cd ~/DTECT
+sudo bash deploy/pi/setup_pi.sh      # packages, USB permissions, venv, dtect.service
 sudo bash deploy/pi/setup_kiosk.sh   # boots straight into the fullscreen app
 sudo reboot
 ```
@@ -77,7 +77,7 @@ Details: [docs/user-guide.md](docs/user-guide.md) · [docs/hardware.md](docs/har
 ## Folder layout
 
 ```
-backend/atb/        Python package
+backend/dtect/        Python package
   domain/           recipe model, routing, ratio rules, step generation + validation
   engine/runner.py  test state machine
   hardware/         relay controller, meters (UT61B+), simulator, bench facade
@@ -100,11 +100,11 @@ docs/               hardware, protocol, user guide, relay test map (xlsx)
 ```powershell
 python -m venv .venv; .venv\Scripts\pip install -r backend\requirements.txt
 .venv\Scripts\python -m pytest backend                 # 28 tests, simulator only
-.venv\Scripts\python -m uvicorn atb.main:app --app-dir backend --reload --port 8000
+.venv\Scripts\python -m uvicorn dtect.main:app --app-dir backend --reload --port 8000
 
 cd frontend; npm install
 npm run dev        # UI on :5173 with hot reload, proxies the API to :8000
-npm run build      # REQUIRED before committing UI changes → backend/atb/web/
+npm run build      # REQUIRED before committing UI changes → backend/dtect/web/
 ```
 
 The previous version (v4) is archived unchanged in `../_archive/AA_atb_v4_2026-10-21/`.

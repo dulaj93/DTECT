@@ -4,8 +4,8 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from atb.domain.sequence import auto_assign_relays, generate_rules
-from atb.main import app
+from dtect.domain.sequence import auto_assign_relays, generate_rules
+from dtect.main import app
 from tests.test_sequence import make_recipe
 
 

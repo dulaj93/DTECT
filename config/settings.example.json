@@ -1,5 +1,5 @@
 {
-  "station_name": "ATB-1",
+  "station_name": "DTECT-1",
   "service_pin": "1234",
   "hardware": {
     "simulate": false,

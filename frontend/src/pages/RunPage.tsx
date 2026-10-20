@@ -10,7 +10,7 @@ import Diagram from "../components/Diagram";
 import { Empty, fmtV, Modal } from "../components/ui";
 import type { Recipe, RecipeSummary, RunSnapshot, RunStep } from "../types";
 
-const LS_OPERATOR = "atb.operator";
+const LS_OPERATOR = "dtect.operator";
 const remember = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
 const recall = (k: string) => { try { return localStorage.getItem(k) ?? ""; } catch { return ""; } };
 
