@@ -27,7 +27,9 @@ from datetime import datetime
 
 import hid
 
-from ut61eplus import UT61EPLUS
+# The driver lives in the backend package (backend/atb/hardware/ut61).
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend"))
+from atb.hardware.ut61 import UT61EPLUS  # noqa: E402
 
 # Known USB-HID bridges used by the UNI-T "+" DMM family.
 BRIDGES = {
@@ -104,7 +106,7 @@ def load_dotenv_serials():
     """Pick up V1/V2 serials from .env when python-dotenv is installed."""
     try:
         from dotenv import load_dotenv
-        load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+        load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env"))
     except ImportError:
         pass
     return os.getenv("V1_UT61_SERIAL") or None, os.getenv("V2_UT61_SERIAL") or None

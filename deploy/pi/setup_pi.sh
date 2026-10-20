@@ -1,123 +1,83 @@
 #!/bin/bash
-# ATB — Raspberry Pi setup script
-# Run once after copying the project to the Pi:
-#   bash setup_pi.sh           (venv + deps only, no systemd)
-#   sudo bash setup_pi.sh      (also installs systemd service for autostart)
-
+# ─────────────────────────────────────────────────────────────────────────────
+# ATB v5 — Raspberry Pi setup (backend service)
+#
+#   sudo bash deploy/pi/setup_pi.sh
+#
+# Installs system packages, USB permissions (meters + controller), a Python
+# virtualenv with the backend requirements, and the atb.service systemd unit
+# that starts the app on boot at http://<pi>:8000.
+# Then, for the touchscreen kiosk:  sudo bash deploy/pi/setup_kiosk.sh
+# ─────────────────────────────────────────────────────────────────────────────
 set -e
 
-INSTALL_DIR="$(cd "$(dirname "$0")" && pwd)"
-PI_USER="${SUDO_USER:-$(whoami)}"
-
-echo "============================================"
-echo " ATB — Raspberry Pi Setup"
-echo " Install dir : $INSTALL_DIR"
-echo " Running as  : $PI_USER"
-echo "============================================"
-echo ""
-
-# ── 1. System packages (requires sudo) ────────────────────────────────────────
-if [ "$(id -u)" -eq 0 ]; then
-    echo "[1/5] Installing system packages..."
-    apt-get update -qq
-    # libhidapi-hidraw0 — USB-HID backend for the UNI-T UT61B+ multimeter (hidapi)
-    apt-get install -y python3-pip python3-venv libhidapi-hidraw0
-    echo "[2/5] Adding $PI_USER to dialout group (serial port access)..."
-    usermod -aG dialout "$PI_USER"
-
-    # udev rule so the UT61B+ (USB-HID) opens without sudo. Without this the
-    # backend gets "OSError: open failed" when V*_DRIVER=ut61/auto.
-    echo "      Installing UNI-T DMM udev rule..."
-    cp "$INSTALL_DIR/udev/99-unit-dmm.rules" /etc/udev/rules.d/99-unit-dmm.rules
-    udevadm control --reload-rules && udevadm trigger
-    echo "      udev rule installed — re-plug the meter for it to take effect."
-else
-    echo "[1/2] Skipping system packages (not root — run with sudo to install)"
-    echo "      python3-venv must already be installed"
-    echo ""
-fi
-
-# ── 2. Python virtualenv + deps ───────────────────────────────────────────────
-echo "[$([ "$(id -u)" -eq 0 ] && echo "3" || echo "1")/$([ "$(id -u)" -eq 0 ] && echo "5" || echo "2")] Creating Python virtualenv and installing dependencies..."
-cd "$INSTALL_DIR"
-
-if [ -d venv ] && [ -f venv/bin/python ]; then
-    echo "  venv already exists — upgrading packages..."
-else
-    python3 -m venv venv
-fi
-
-venv/bin/pip install --upgrade pip -q
-venv/bin/pip install -r requirements.txt -q
-echo "  Dependencies installed."
-
-# ── 3. Create .env if not present ────────────────────────────────────────────
-echo "[$([ "$(id -u)" -eq 0 ] && echo "4" || echo "2")/$([ "$(id -u)" -eq 0 ] && echo "5" || echo "2")] Setting up .env config..."
-if [ ! -f "$INSTALL_DIR/.env" ]; then
-    cp "$INSTALL_DIR/.env.example" "$INSTALL_DIR/.env"
-    echo "  Created .env from template — edit it to set SERIAL_PORT, V1_PORT and V2_PORT"
-else
-    echo "  .env already exists, skipping."
-fi
-
-# ── 4. Install systemd service (requires sudo) ────────────────────────────────
 if [ "$(id -u)" -ne 0 ]; then
-    echo ""
-    echo "============================================"
-    echo " Basic setup complete!"
-    echo ""
-    echo " Run the server:"
-    echo "   ./start.sh"
-    IP=$(hostname -I 2>/dev/null | awk '{print $1}' || echo "localhost")
-    echo ""
-    echo " Open in browser: http://$IP:8000"
-    echo " (or http://localhost:8000 on the Pi itself)"
-    echo ""
-    echo " For autostart on boot, run: sudo bash setup_pi.sh"
-    echo "============================================"
-    exit 0
+    echo "Please run as root:  sudo bash deploy/pi/setup_pi.sh"
+    exit 1
 fi
 
-SERVICE_FILE="/etc/systemd/system/atb.service"
-echo "[5/5] Installing systemd service..."
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+PI_USER="${SUDO_USER:-pi}"
 
-cat > "$SERVICE_FILE" << EOF
+echo "============================================"
+echo " ATB v5 — Raspberry Pi setup"
+echo " Project : $ROOT"
+echo " User    : $PI_USER"
+echo "============================================"
+
+echo "[1/5] System packages..."
+apt-get update -qq
+# libhidapi-hidraw0 = USB-HID backend for the UNI-T UT61B+ meters
+apt-get install -y python3-venv python3-pip libhidapi-hidraw0 curl
+
+echo "[2/5] USB permissions..."
+usermod -aG dialout "$PI_USER"                       # Arduino Mega serial port
+cp "$ROOT/deploy/pi/99-unit-dmm.rules" /etc/udev/rules.d/99-unit-dmm.rules
+udevadm control --reload-rules && udevadm trigger
+echo "      (re-plug the meters once so the new rule applies)"
+
+echo "[3/5] Python virtualenv..."
+sudo -u "$PI_USER" python3 -m venv "$ROOT/.venv"
+sudo -u "$PI_USER" "$ROOT/.venv/bin/pip" install --upgrade pip -q
+sudo -u "$PI_USER" "$ROOT/.venv/bin/pip" install -r "$ROOT/backend/requirements.txt" -q
+
+echo "[4/5] Settings..."
+if [ ! -f "$ROOT/config/settings.json" ]; then
+    sudo -u "$PI_USER" cp "$ROOT/config/settings.example.json" "$ROOT/config/settings.json"
+    echo "      config/settings.json created — set meter serials in the app (Settings)"
+fi
+
+echo "[5/5] systemd service..."
+cat > /etc/systemd/system/atb.service << EOF
 [Unit]
-Description=ATB After-Assembling Test Bench
+Description=ATB v5 After-Assembling Test Bench
 After=network.target
 
 [Service]
 Type=simple
 User=$PI_USER
-WorkingDirectory=$INSTALL_DIR
-EnvironmentFile=$INSTALL_DIR/.env
-ExecStart=$INSTALL_DIR/venv/bin/python -m uvicorn backend.main:app --host 0.0.0.0 --port \${PORT:-8000}
+WorkingDirectory=$ROOT
+ExecStart=$ROOT/.venv/bin/python -m uvicorn atb.main:app --app-dir $ROOT/backend --host 0.0.0.0 --port 8000
 Restart=on-failure
-RestartSec=5
+RestartSec=3
 StandardOutput=journal
 StandardError=journal
 
 [Install]
 WantedBy=multi-user.target
 EOF
-
 systemctl daemon-reload
 systemctl enable atb
 systemctl restart atb
 
+IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 echo ""
 echo "============================================"
-echo " Full setup complete!"
+echo " Done. ATB runs at  http://${IP:-localhost}:8000"
 echo ""
-echo " Service status : sudo systemctl status atb"
-echo " Live logs      : journalctl -u atb -f"
-echo " Stop           : sudo systemctl stop atb"
-echo " Restart        : sudo systemctl restart atb"
+echo " Status : sudo systemctl status atb"
+echo " Logs   : journalctl -u atb -f"
+echo " Kiosk  : sudo bash deploy/pi/setup_kiosk.sh"
 echo ""
-IP=$(hostname -I 2>/dev/null | awk '{print $1}' || echo "localhost")
-echo " Open in browser: http://$IP:8000"
-echo "============================================"
-echo ""
-echo " NOTE: Log out and back in for serial port"
-echo " access to take effect (dialout group)."
+echo " Log out/in (or reboot) once so serial access (dialout) applies."
 echo "============================================"

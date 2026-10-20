@@ -7,28 +7,28 @@
 # no address bar, no way to browse elsewhere.
 #
 # Run ONCE on the Pi, as root:
-#     sudo bash setup_kiosk.sh                 # Chromium kiosk (default, safe)
-#     sudo KIOSK_BROWSER=cog bash setup_kiosk.sh   # lighter WPE WebKit engine
+#     sudo bash deploy/pi/setup_kiosk.sh                 # Chromium kiosk (default, safe)
+#     sudo KIOSK_BROWSER=cog bash deploy/pi/setup_kiosk.sh   # lighter WPE WebKit engine
 #
 # Best on Raspberry Pi OS **Lite** (no desktop) so tty1 is free for the kiosk.
 # Requires the backend service (atb.service) — install it first with:
-#     sudo bash setup_pi.sh
+#     sudo bash deploy/pi/setup_pi.sh
 # ─────────────────────────────────────────────────────────────────────────────
 set -e
 
 if [ "$(id -u)" -ne 0 ]; then
-    echo "Please run as root:  sudo bash setup_kiosk.sh"
+    echo "Please run as root:  sudo bash deploy/pi/setup_kiosk.sh"
     exit 1
 fi
 
-INSTALL_DIR="$(cd "$(dirname "$0")" && pwd)"
+INSTALL_DIR="$(cd "$(dirname "$0")" && pwd)"   # deploy/pi
 PI_USER="${SUDO_USER:-pi}"
 PI_UID="$(id -u "$PI_USER")"
 KIOSK_BROWSER="${KIOSK_BROWSER:-chromium}"   # chromium (default) | cog | auto
 KIOSK_URL="${KIOSK_URL:-http://localhost:8000}"
 
 echo "============================================"
-echo " ATB — Kiosk Setup"
+echo " ATB v5 — Kiosk Setup"
 echo " Install dir : $INSTALL_DIR"
 echo " Kiosk user  : $PI_USER (uid $PI_UID)"
 echo " Browser     : $KIOSK_BROWSER"
@@ -47,13 +47,16 @@ case "$KIOSK_BROWSER" in
 esac
 systemctl enable seatd >/dev/null 2>&1 || true
 
-chmod +x "$INSTALL_DIR/kiosk/atb-kiosk.sh"
+chmod +x "$INSTALL_DIR/atb-kiosk.sh"
 
 # ── 2. Disable console/screen blanking (kiosk should never sleep) ─────────────
 echo "[2/4] Disabling screen blanking..."
-if ! grep -q "consoleblank=0" /boot/cmdline.txt 2>/dev/null && [ -f /boot/cmdline.txt ]; then
-    sed -i 's/$/ consoleblank=0/' /boot/cmdline.txt || true
-fi
+for CMDLINE in /boot/firmware/cmdline.txt /boot/cmdline.txt; do
+    if [ -f "$CMDLINE" ] && ! grep -q "consoleblank=0" "$CMDLINE"; then
+        sed -i 's/$/ consoleblank=0/' "$CMDLINE" || true
+        break
+    fi
+done
 
 # ── 3. Install the kiosk systemd service ──────────────────────────────────────
 echo "[3/4] Installing atb-kiosk.service..."
@@ -80,7 +83,7 @@ Environment=XDG_RUNTIME_DIR=/run/user/$PI_UID
 Environment=KIOSK_BROWSER=$KIOSK_BROWSER
 Environment=KIOSK_URL=$KIOSK_URL
 # cage runs our launcher as its single fullscreen client.
-ExecStart=/usr/bin/cage -- $INSTALL_DIR/kiosk/atb-kiosk.sh
+ExecStart=/usr/bin/cage -- $INSTALL_DIR/atb-kiosk.sh
 Restart=always
 RestartSec=3
 
@@ -106,7 +109,7 @@ echo " Stop   : sudo systemctl stop atb-kiosk"
 echo " Disable: sudo systemctl disable atb-kiosk"
 echo ""
 echo " Switch engine later, e.g. to the lighter WPE browser:"
-echo "   sudo KIOSK_BROWSER=cog bash setup_kiosk.sh"
+echo "   sudo KIOSK_BROWSER=cog bash deploy/pi/setup_kiosk.sh"
 echo ""
 echo " Exit the kiosk to a console:  Ctrl+Alt+F2  (then login)"
 echo " Reboot to test:               sudo reboot"

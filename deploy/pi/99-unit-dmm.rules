@@ -1,6 +1,6 @@
 # UNI-T "+" series digital multimeters — USB-HID bridges.
 # Grants non-root access so the ATB backend can open the meter without sudo.
-# Install:  sudo cp udev/99-unit-dmm.rules /etc/udev/rules.d/
+# Install:  sudo cp deploy/pi/99-unit-dmm.rules /etc/udev/rules.d/
 #           sudo udevadm control --reload-rules && sudo udevadm trigger
 #           (then re-plug the meter)
 # Without this you get "OSError: open failed" when opening the device.

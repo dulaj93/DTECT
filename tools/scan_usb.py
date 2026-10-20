@@ -31,7 +31,7 @@ def main():
     if found:
         f = found[0]
         print(f"OK: detected DMM bridge {f['vendor_id']:04x}:{f['product_id']:04x}.")
-        print("You can now run:  python readDMM.py")
+        print("You can now run:  python tools/read_dual_continuous.py")
     else:
         print("NOT found: no known UNI-T DMM USB bridge.")
         print("Looked for:")

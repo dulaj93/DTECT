@@ -1,0 +1,340 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle, CheckCircle2, ChevronRight, CircleDashed, Loader2, Play, RotateCcw, Search, ShieldCheck,
+  SkipForward, Square, XCircle, Zap,
+} from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { api, reportError } from "../api";
+import { useStore } from "../store";
+import Diagram from "../components/Diagram";
+import { Empty, fmtV, Modal } from "../components/ui";
+import type { Recipe, RecipeSummary, RunSnapshot, RunStep } from "../types";
+
+const LS_OPERATOR = "atb.operator";
+const remember = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
+const recall = (k: string) => { try { return localStorage.getItem(k) ?? ""; } catch { return ""; } };
+
+export default function RunPage() {
+  const run = useStore((s) => s.run);
+  if (!run) return <div className="p-10 text-slate-500 flex items-center gap-2"><Loader2 className="animate-spin" /> Connecting…</div>;
+  if (run.state === "idle") return <Setup />;
+  return <Live run={run} />;
+}
+
+/* ─────────────────────────── 1. choose transformer + unit ─────────────────────────── */
+
+function Setup() {
+  const navigate = useNavigate();
+  const [list, setList] = useState<RecipeSummary[] | null>(null);
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState<string>("");
+  const [operator, setOperator] = useState(recall(LS_OPERATOR));
+  const [serial, setSerial] = useState("");
+  const [busy, setBusy] = useState(false);
+  const serialRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    api.get<RecipeSummary[]>("/api/recipes").then(setList).catch(reportError);
+  }, []);
+
+  const shown = useMemo(() => {
+    const q = query.toLowerCase();
+    return (list ?? []).filter((r) => !q || r.name.toLowerCase().includes(q) || r.transformer_id.includes(q));
+  }, [list, query]);
+  const pick = list?.find((r) => r.transformer_id === selected);
+
+  const start = async () => {
+    if (!pick || !serial.trim()) return;
+    setBusy(true);
+    remember(LS_OPERATOR, operator);
+    try {
+      await api.post("/api/run/prepare", { transformer_id: pick.transformer_id, operator, serial });
+    } catch (e) {
+      reportError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="h-full flex gap-5 p-5">
+      <section className="flex-1 min-w-0 flex flex-col">
+        <div className="flex items-center gap-3 mb-4">
+          <h1 className="text-2xl font-bold flex-1">1 · Choose the transformer</h1>
+          <div className="relative w-80">
+            <Search size={18} className="absolute left-3 top-3.5 text-slate-400" />
+            <input className="input pl-10" placeholder="Search name or ID" value={query} onChange={(e) => setQuery(e.target.value)} />
+          </div>
+        </div>
+        <div className="flex-1 overflow-auto -m-1 p-1">
+          {list && !shown.length && (
+            <Empty icon={<Search size={48} />} title="No transformers found">
+              <button className="btn btn-primary mt-3" onClick={() => navigate("/recipes/new")}>Create a transformer</button>
+            </Empty>
+          )}
+          <div className="grid grid-cols-2 xl:grid-cols-3 gap-3">
+            {shown.map((r) => {
+              const active = r.transformer_id === selected;
+              return (
+                <button
+                  key={r.transformer_id}
+                  disabled={!!r.error}
+                  onClick={() => { setSelected(r.transformer_id); setTimeout(() => serialRef.current?.focus(), 50); }}
+                  className={`card text-left p-4 transition border-2 ${active ? "border-brand-500 ring-4 ring-brand-100" : "border-transparent hover:border-slate-300"} disabled:opacity-50`}
+                >
+                  <div className="font-bold text-lg leading-snug line-clamp-2">{r.name}</div>
+                  <div className="text-xs text-slate-400 font-mono mb-3">{r.transformer_id}</div>
+                  {r.error ? (
+                    <div className="text-xs text-fail-600">{r.error}</div>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      <span className="chip bg-amber-100 text-amber-800"><Zap size={12} />{r.supply_level} V in</span>
+                      <span className="chip bg-slate-100 text-slate-600">{r.windings} windings</span>
+                      <span className="chip bg-slate-100 text-slate-600">{r.steps} steps</span>
+                      {!!r.problems && (
+                        <span className="chip bg-fail-100 text-fail-700"><AlertTriangle size={12} />Needs fixing</span>
+                      )}
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      <aside className="w-[380px] shrink-0 card p-5 flex flex-col gap-4">
+        <h2 className="text-2xl font-bold">2 · Unit details</h2>
+        <div className={`rounded-xl p-4 ${pick ? "bg-brand-50" : "bg-slate-50"}`}>
+          <div className="label">Transformer</div>
+          <div className="font-bold text-lg">{pick?.name ?? <span className="text-slate-400 font-medium">Pick one on the left</span>}</div>
+          {pick && <div className="text-sm text-slate-600 mt-1">Input {pick.supply_level} V · {pick.steps} measurements</div>}
+        </div>
+        <label>
+          <span className="label">Operator</span>
+          <input className="input h-12 text-lg" value={operator} onChange={(e) => setOperator(e.target.value)} placeholder="Your name" />
+        </label>
+        <label>
+          <span className="label">Serial number</span>
+          <input
+            ref={serialRef}
+            className="input h-14 text-2xl font-mono"
+            value={serial}
+            onChange={(e) => setSerial(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && start()}
+            placeholder="Scan or type"
+          />
+        </label>
+        <div className="flex-1" />
+        <button className="btn btn-pass btn-xl w-full" disabled={!pick || !serial.trim() || busy} onClick={start}>
+          {busy ? <Loader2 className="animate-spin" /> : <Play size={28} />} Start test
+        </button>
+      </aside>
+    </div>
+  );
+}
+
+/* ─────────────────────────── 2. confirm + live progress + result ─────────────────────────── */
+
+function Live({ run }: { run: RunSnapshot }) {
+  const bench = useStore((s) => s.bench);
+  const [recipe, setRecipe] = useState<Recipe | null>(null);
+  const tid = run.recipe?.transformer_id;
+  useEffect(() => {
+    if (tid) api.get<Recipe>(`/api/recipes/${tid}`).then(setRecipe).catch(() => setRecipe(null));
+  }, [tid]);
+
+  const done = run.steps.filter((s) => s.status === "pass" || s.status === "fail").length;
+  const cur = run.steps[run.current];
+  const highlight = run.state === "running" && cur ? { winding_id: cur.winding_id, tap_index: cur.tap_index } : null;
+
+  return (
+    <div className="h-full flex flex-col gap-4 p-5">
+      {run.state === "done" ? <Verdict run={run} /> : <Header run={run} done={done} />}
+
+      <div className="flex-1 min-h-0 flex gap-4">
+        <section className="flex-1 min-w-0 card overflow-hidden flex flex-col">
+          <StepTable steps={run.steps} current={run.state === "running" ? run.current : -1} />
+        </section>
+        <aside className="w-[400px] shrink-0 flex flex-col gap-4">
+          <div className="grid grid-cols-2 gap-3">
+            <BigMeter title="V1 · Input" value={bench?.v1?.value} ok={!!bench?.v1?.connected}
+                      sub={run.recipe ? `needs ${run.recipe.supply_level} V` : ""} />
+            <BigMeter title="V2 · Measured" value={bench?.v2?.value} ok={!!bench?.v2?.connected}
+                      sub={cur?.expected != null ? `expect ${fmtV(cur.expected)}` : cur ? `≈ ${fmtV(cur.nominal_voltage * ((bench?.v1?.value ?? 0) / (cur.excitation_nominal || 1)))}` : ""} />
+          </div>
+          <div className="card flex-1 min-h-0 p-2 flex items-center justify-center">
+            {recipe ? <Diagram recipe={recipe} highlight={highlight} width={560} /> : <span className="text-slate-400">Diagram</span>}
+          </div>
+        </aside>
+      </div>
+
+      {run.state === "confirm" && <ConfirmDialog run={run} />}
+    </div>
+  );
+}
+
+function Header({ run, done }: { run: RunSnapshot; done: number }) {
+  const total = run.steps.length;
+  const pct = total ? (done / total) * 100 : 0;
+  return (
+    <div className="card p-5 flex items-center gap-6">
+      <div className="min-w-0">
+        <div className="text-sm text-slate-500 font-semibold">{run.recipe?.name}</div>
+        <div className="text-3xl font-black font-mono">{run.serial}</div>
+      </div>
+      <div className="flex-1">
+        <div className="flex justify-between text-sm font-semibold mb-1.5">
+          <span className="flex items-center gap-2 text-brand-700">
+            {run.state === "running" && <Loader2 size={16} className="animate-spin" />} {run.message || "Ready"}
+          </span>
+          <span className="text-slate-500">{done} / {total}</span>
+        </div>
+        <div className="h-3 rounded-full bg-slate-100 overflow-hidden">
+          <div className="h-full bg-brand-500 transition-all duration-500" style={{ width: `${pct}%` }} />
+        </div>
+      </div>
+      <button className="btn btn-lg btn-danger" onClick={() => api.post("/api/run/stop").catch(reportError)}>
+        <Square size={20} fill="currentColor" /> Stop
+      </button>
+    </div>
+  );
+}
+
+function Verdict({ run }: { run: RunSnapshot }) {
+  const [serial, setSerial] = useState("");
+  const style = {
+    PASS: { bg: "bg-pass-600", icon: <CheckCircle2 size={64} />, title: "PASS" },
+    FAIL: { bg: "bg-fail-600", icon: <XCircle size={64} />, title: "FAIL" },
+    ABORTED: { bg: "bg-amber-500", icon: <AlertTriangle size={64} />, title: "STOPPED" },
+    ERROR: { bg: "bg-fail-700", icon: <AlertTriangle size={64} />, title: "NOT TESTED" },
+  }[run.verdict ?? "ERROR"];
+  const next = () => serial.trim() && api.post("/api/run/next", { serial }).catch(reportError);
+
+  return (
+    <div className={`${style.bg} text-white rounded-2xl p-5 flex items-center gap-6 shadow-lg`}>
+      {style.icon}
+      <div className="min-w-0">
+        <div className="text-5xl font-black tracking-tight">{style.title}</div>
+        <div className="text-lg font-semibold opacity-95">{run.serial} · {run.message}</div>
+        {run.notes.map((n, i) => <div key={i} className="text-sm opacity-90">⚠ {n}</div>)}
+        <div className="text-sm opacity-80 mt-1">
+          This session: {run.session.tested} tested · {run.session.passed} pass · {run.session.failed} fail
+          {run.applied_voltage != null && ` · input ${run.applied_voltage} V`}
+        </div>
+      </div>
+      <div className="flex-1" />
+      <div className="flex flex-col gap-2 w-[360px] shrink-0">
+        <div className="flex gap-2">
+          <input autoFocus className="input h-14 text-xl font-mono text-slate-800" placeholder="Next serial"
+                 value={serial} onChange={(e) => setSerial(e.target.value)} onKeyDown={(e) => e.key === "Enter" && next()} />
+          <button className="btn btn-lg bg-white text-slate-800 border-white" disabled={!serial.trim()} onClick={next}>
+            <SkipForward /> Next
+          </button>
+        </div>
+        <div className="flex gap-2">
+          <button className="btn flex-1 bg-white/15 border-white/30 text-white hover:bg-white/25" onClick={() => api.post("/api/run/retry").catch(reportError)}>
+            <RotateCcw size={18} /> Retest
+          </button>
+          <button className="btn flex-1 bg-white/15 border-white/30 text-white hover:bg-white/25" onClick={() => api.post("/api/run/finish").catch(reportError)}>
+            Finish
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ConfirmDialog({ run }: { run: RunSnapshot }) {
+  const [busy, setBusy] = useState(false);
+  const level = run.recipe?.supply_level;
+  const items = [
+    "The transformer is connected to the test leads with the correct wire colours",
+    "The safety cover is closed and nobody is touching the unit",
+    run.supply_mode === "auto"
+      ? `The input will switch automatically to ${level} V`
+      : `Set the input voltage selector to ${level} V`,
+  ];
+  const go = async () => {
+    setBusy(true);
+    try { await api.post("/api/run/confirm"); } catch (e) { reportError(e); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title={<span className="flex items-center gap-2"><ShieldCheck className="text-brand-500" /> Ready to test {run.serial}?</span>}>
+      <p className="text-slate-600 mb-4">{run.recipe?.name} · {run.steps.length} measurements</p>
+      <ul className="space-y-3 mb-6">
+        {items.map((t, i) => (
+          <li key={i} className={`flex gap-3 items-start text-lg ${i === 2 ? "font-bold text-amber-700" : ""}`}>
+            <ChevronRight className="mt-1 shrink-0 text-brand-500" /> {t}
+          </li>
+        ))}
+      </ul>
+      <div className="flex gap-3">
+        <button className="btn btn-lg flex-1" onClick={() => api.post("/api/run/cancel").catch(reportError)}>Cancel</button>
+        <button className="btn btn-lg btn-pass flex-[2]" disabled={busy} onClick={go}>
+          {busy ? <Loader2 className="animate-spin" /> : <Zap />} Power on & test
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function BigMeter({ title, value, ok, sub }: { title: string; value: number | null | undefined; ok: boolean; sub: string }) {
+  return (
+    <div className="card p-4">
+      <div className="label">{title}</div>
+      <div className={`text-3xl font-black tabular-nums ${ok ? "text-slate-900" : "text-slate-300"}`}>{ok ? fmtV(value) : "No meter"}</div>
+      <div className="text-xs text-slate-500 font-medium h-4">{sub}</div>
+    </div>
+  );
+}
+
+function StepTable({ steps, current }: { steps: RunStep[]; current: number }) {
+  const rowRef = useRef<HTMLTableRowElement>(null);
+  useEffect(() => {
+    // braces matter: newer browsers return a Promise from scrollIntoView, which React must not get as cleanup
+    rowRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [current]);
+  return (
+    <div className="overflow-auto flex-1">
+      <table className="grid-table">
+        <thead>
+          <tr>
+            <th className="w-10">#</th><th>Measurement</th><th className="text-right">Expected</th>
+            <th className="text-right">Measured</th><th className="text-right">Dev.</th><th>Phase</th><th className="w-28">Result</th>
+          </tr>
+        </thead>
+        <tbody>
+          {steps.map((s, i) => (
+            <tr key={s.rule_id} ref={i === current ? rowRef : undefined}
+                className={i === current ? "bg-brand-50" : s.status === "fail" ? "bg-fail-50" : ""}>
+              <td className="text-slate-400 font-semibold">{i + 1}</td>
+              <td>
+                <div className="font-semibold">{s.label}</div>
+                <div className="text-xs text-slate-400">
+                  {s.route ? `relays ${s.route.relays.slice(0, s.route.kind === "A" ? 2 : 1).join(" + ")}` : s.route_error}
+                  {" · "}±{s.tolerance_percent}%
+                </div>
+              </td>
+              <td className="text-right tabular-nums">{fmtV(s.expected ?? null)}</td>
+              <td className="text-right tabular-nums font-bold">{fmtV(s.measured ?? null)}</td>
+              <td className="text-right tabular-nums text-slate-500">{s.deviation_percent != null ? `${s.deviation_percent.toFixed(1)}%` : "—"}</td>
+              <td>{s.phase_check ? (s.phase === true ? <span className="text-pass-600 font-bold">IN</span> : s.phase === false ? <span className="text-fail-600 font-bold">OUT</span> : "…") : <span className="text-slate-300">—</span>}</td>
+              <td><StatusPill status={s.status} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function StatusPill({ status }: { status: RunStep["status"] }) {
+  switch (status) {
+    case "pass": return <span className="chip bg-pass-100 text-pass-700"><CheckCircle2 size={14} /> PASS</span>;
+    case "fail": return <span className="chip bg-fail-100 text-fail-700"><XCircle size={14} /> FAIL</span>;
+    case "measuring": return <span className="chip bg-brand-100 text-brand-700"><Loader2 size={14} className="animate-spin" /> Measuring</span>;
+    case "skipped": return <span className="chip bg-slate-100 text-slate-500">Skipped</span>;
+    default: return <span className="chip bg-slate-50 text-slate-400"><CircleDashed size={14} /> Waiting</span>;
+  }
+}

@@ -7,6 +7,7 @@ from typing import List
 
 from atb import config
 from atb.domain.recipe import Recipe, is_valid_id
+from atb.domain.sequence import build_steps, validate_recipe
 
 
 class RecipeNotFound(KeyError):
@@ -31,7 +32,8 @@ def list_recipes() -> List[dict]:
             out.append({
                 "transformer_id": r.transformer_id, "name": r.name, "type": r.type,
                 "rated_power_va": r.rated_power_va, "supply_level": r.test.supply_level,
-                "windings": len(r.windings), "steps": sum(1 for x in r.ratio_rules if x.enabled),
+                "windings": len(r.windings), "steps": len(build_steps(r)),
+                "problems": sum(1 for i in validate_recipe(r) if i.level == "error"),
                 "modified": f.stat().st_mtime, "error": None,
             })
         except Exception as exc:

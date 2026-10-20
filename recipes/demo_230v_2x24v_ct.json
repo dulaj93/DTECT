@@ -1,0 +1,129 @@
+{
+  "name": "Demo 230V / 2x24V CT",
+  "transformer_id": "demo_230v_2x24v_ct",
+  "type": "",
+  "rated_power_va": 0.0,
+  "rated_frequency_hz": 50.0,
+  "notes": "",
+  "primary": [
+    {
+      "id": "P1",
+      "voltage": 230.0,
+      "relay_a": null,
+      "relay_b": null,
+      "start_pin": "EN+",
+      "end_pin": "EN-",
+      "wire_color_start": "#2563eb",
+      "wire_color_end": "#dc2626",
+      "dot_polarity": true,
+      "winding_type": "basic_winding",
+      "taps": []
+    }
+  ],
+  "secondary": [
+    {
+      "id": "S1",
+      "voltage": 24.0,
+      "relay_a": 1,
+      "relay_b": 17,
+      "start_pin": 1,
+      "end_pin": 17,
+      "wire_color_start": "#16a34a",
+      "wire_color_end": "#eab308",
+      "dot_polarity": true,
+      "winding_type": "basic_winding",
+      "taps": [
+        {
+          "label": "CT",
+          "voltage": 12.0,
+          "relay_b": 18,
+          "pin": 18,
+          "wire_color": "#7c3aed"
+        }
+      ]
+    },
+    {
+      "id": "S2",
+      "voltage": 24.0,
+      "relay_a": 2,
+      "relay_b": 19,
+      "start_pin": 2,
+      "end_pin": 19,
+      "wire_color_start": "#7c3aed",
+      "wire_color_end": "#ea580c",
+      "dot_polarity": true,
+      "winding_type": "basic_winding",
+      "taps": []
+    }
+  ],
+  "auto_matrix": {
+    "enabled": true,
+    "energize_winding": "P1",
+    "energize_tap_index": null
+  },
+  "ratio_rules": [
+    {
+      "id": "auto_S1",
+      "excitation_segment": {
+        "node_a": "P1",
+        "node_b": "P1:end",
+        "nominal_voltage": 230.0
+      },
+      "measurement_segment": {
+        "node_a": "S1",
+        "node_b": "S1:end",
+        "nominal_voltage": 24.0
+      },
+      "tolerance_percent": 5.0,
+      "minimum_absolute_delta": 0.1,
+      "measurement_type": "AC",
+      "critical": true,
+      "enabled": true,
+      "_label": "S1 full winding (24 V)"
+    },
+    {
+      "id": "auto_S1_tap0",
+      "excitation_segment": {
+        "node_a": "P1",
+        "node_b": "P1:end",
+        "nominal_voltage": 230.0
+      },
+      "measurement_segment": {
+        "node_a": "S1",
+        "node_b": "S1:tap0",
+        "nominal_voltage": 12.0
+      },
+      "tolerance_percent": 5.0,
+      "minimum_absolute_delta": 0.1,
+      "measurement_type": "AC",
+      "critical": true,
+      "enabled": true,
+      "_label": "S1 tap CT (12 V)"
+    },
+    {
+      "id": "auto_S2",
+      "excitation_segment": {
+        "node_a": "P1",
+        "node_b": "P1:end",
+        "nominal_voltage": 230.0
+      },
+      "measurement_segment": {
+        "node_a": "S2",
+        "node_b": "S2:end",
+        "nominal_voltage": 24.0
+      },
+      "tolerance_percent": 5.0,
+      "minimum_absolute_delta": 0.1,
+      "measurement_type": "AC",
+      "critical": true,
+      "enabled": true,
+      "_label": "S2 full winding (24 V)"
+    }
+  ],
+  "test": {
+    "supply_level": 230,
+    "tolerance_percent": 5.0,
+    "minimum_absolute_delta": 0.1,
+    "phase_check": true
+  }
+}

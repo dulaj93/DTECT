@@ -17,7 +17,7 @@ from typing import List, Optional
 from pydantic import BaseModel
 
 from atb.domain.recipe import (
-    SUPPLY_LEVELS, Recipe, Rule, Segment, Winding, is_valid_id, parse_node,
+    SUPPLY_LEVELS, WIRE_COLORS, Recipe, Rule, Segment, Winding, is_valid_id, parse_node,
 )
 from atb.domain.routing import (
     A1, A2, B, MAX_ENERGIZE_TAPS, Route, RoutingError, route_a, route_b,
@@ -268,6 +268,18 @@ def validate_recipe(recipe: Recipe) -> List[Issue]:
             if relay in used:
                 err(f"Relay {relay} is used by both {used[relay]} and {where}", "relays")
             used.setdefault(relay, where)
+
+    # Lead colours are checked by the operator, so two leads with one colour is a trap.
+    by_color = {}
+    for w in recipe.windings:
+        by_color.setdefault(w.wire_color_start.lower(), []).append(f"{w.id} start")
+        by_color.setdefault(w.wire_color_end.lower(), []).append(f"{w.id} end")
+        for i, t in enumerate(w.taps):
+            by_color.setdefault(t.wire_color.lower(), []).append(point_label(w, i))
+    names = {hex_.lower(): name for name, hex_ in WIRE_COLORS.items()}
+    for color, leads in by_color.items():
+        if len(leads) > 1:
+            warn(f"{names.get(color, color)} is used on {len(leads)} leads: {', '.join(leads)}", "relays")
 
     steps = build_steps(recipe)
     if not steps:

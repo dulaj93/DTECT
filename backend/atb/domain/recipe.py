@@ -110,6 +110,19 @@ class Recipe(_Model):
     ratio_rules: List[Rule] = Field(default_factory=list)
     test: TestSettings = Field(default_factory=TestSettings)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _default_supply_from_v4(cls, data):
+        # v4 files have no `test` block. Never default them to 230 V blindly: a
+        # 115 V primary must get 115 V. Use the energized segment's own voltage
+        # (rounded to the nearest available tap of the source transformer).
+        if isinstance(data, dict) and "test" not in data:
+            nominal = _v4_excitation_nominal(data)
+            if nominal > 0:
+                level = min(SUPPLY_LEVELS, key=lambda lv: abs(lv - nominal))
+                data = {**data, "test": {"supply_level": level}}
+        return data
+
     # ── lookups ──────────────────────────────────────────────────────────
     @property
     def windings(self) -> List[Winding]:
@@ -138,6 +151,18 @@ class Recipe(_Model):
 
     def to_json(self) -> dict:
         return self.model_dump(mode="json", by_alias=True)
+
+
+def _v4_excitation_nominal(data: dict) -> float:
+    am = data.get("auto_matrix") or {}
+    wid, ti = am.get("energize_winding"), am.get("energize_tap_index")
+    for w in [*(data.get("primary") or []), *(data.get("secondary") or [])]:
+        if isinstance(w, dict) and w.get("id") == wid:
+            taps = w.get("taps") or []
+            if ti is not None and 0 <= ti < len(taps):
+                return float(taps[ti].get("voltage") or 0)
+            return float(w.get("voltage") or 0)
+    return 0.0
 
 
 def is_valid_id(transformer_id: str) -> bool:

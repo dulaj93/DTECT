@@ -1,0 +1,48 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body { @apply bg-slate-100 text-slate-800 antialiased select-none; font-feature-settings: "tnum"; }
+  input, textarea, select { @apply select-text; }
+  /* touch: no grey flash, no double-tap zoom */
+  * { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+}
+
+@layer components {
+  .card { @apply bg-white rounded-2xl border border-slate-200 shadow-sm; }
+  .label { @apply block text-xs font-semibold uppercase tracking-wide text-slate-500 mb-1; }
+  .input {
+    @apply w-full h-11 px-3 rounded-xl border border-slate-300 bg-white text-base
+           focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500
+           disabled:bg-slate-100 disabled:text-slate-500;
+  }
+  .input-sm { @apply h-9 text-sm px-2 rounded-lg; }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 h-11 px-4 rounded-xl font-semibold
+           border border-slate-300 bg-white text-slate-700 transition
+           active:scale-[0.98] hover:bg-slate-50 disabled:opacity-40 disabled:pointer-events-none;
+  }
+  .btn-sm { @apply h-9 px-3 text-sm rounded-lg; }
+  .btn-lg { @apply h-14 px-6 text-lg rounded-2xl; }
+  .btn-xl { @apply h-20 px-8 text-2xl rounded-2xl; }
+  .btn-primary { @apply bg-brand-500 border-brand-500 text-white hover:bg-brand-600; }
+  .btn-pass { @apply bg-pass-600 border-pass-600 text-white hover:bg-pass-700; }
+  .btn-danger { @apply bg-fail-600 border-fail-600 text-white hover:bg-fail-700; }
+  .btn-ghost { @apply border-transparent bg-transparent hover:bg-slate-100; }
+
+  .chip { @apply inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs font-semibold; }
+  .tab { @apply px-4 h-10 rounded-xl text-sm font-semibold text-slate-500 hover:bg-slate-100; }
+  .tab-active { @apply bg-brand-50 text-brand-700 hover:bg-brand-50; }
+
+  table.grid-table { @apply w-full text-sm; }
+  table.grid-table th { @apply text-left text-xs font-semibold uppercase tracking-wide text-slate-500 px-3 py-2 bg-slate-50 sticky top-0 z-10; }
+  table.grid-table td { @apply px-3 py-2 border-t border-slate-100; }
+}
+
+@media print {
+  .no-print { display: none !important; }
+  body { background: white; }
+}

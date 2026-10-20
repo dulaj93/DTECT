@@ -1,0 +1,17 @@
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+
+// `npm run dev` proxies the API to the backend on :8000.
+// `npm run build` writes the app into backend/atb/web/, which the backend serves
+// (so the Raspberry Pi needs only Python, not Node).
+export default defineConfig({
+  plugins: [react()],
+  build: { outDir: "../backend/atb/web", emptyOutDir: true },
+  server: {
+    port: 5173,
+    proxy: {
+      "/api": "http://localhost:8000",
+      "/ws": { target: "ws://localhost:8000", ws: true },
+    },
+  },
+});

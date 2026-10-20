@@ -79,3 +79,20 @@ def test_v4_recipe_steps_match_v4_order():
     # toroidal_audio_240_2x12 was checked step-for-step against v4's SequenceManager
     steps = build_steps(store.load_recipe("toroidal_audio_240_2x12"))
     assert len(steps) == 2
+
+
+def test_v4_recipe_without_test_block_gets_its_own_supply_level():
+    # GE Healthcare has a 115 V primary: it must never default to 230 V.
+    assert store.load_recipe("ge_healthcare_iso_115").test.supply_level == 115
+    assert store.load_recipe("noratel1").test.supply_level == 230
+    r = Recipe.model_validate({"name": "x", "transformer_id": "x",
+                               "primary": [{"id": "P1", "voltage": 500}],
+                               "auto_matrix": {"energize_winding": "P1"}})
+    assert r.test.supply_level == 500
+
+
+def test_duplicate_wire_colour_is_a_warning():
+    r = auto_assign_relays(make_recipe())
+    r.secondary[0].wire_color_start = r.secondary[1].wire_color_start = "#7c3aed"
+    warnings = [i.message for i in validate_recipe(r) if i.level == "warning"]
+    assert any(m.startswith("Violet is used on") for m in warnings)

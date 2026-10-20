@@ -1,0 +1,25 @@
+{
+  "station_name": "ATB-1",
+  "service_pin": "1234",
+  "hardware": {
+    "simulate": false,
+    "relay_port": "",
+    "relay_baud": 115200,
+    "heartbeat_s": 1.0
+  },
+  "meters": {
+    "v1_serial": "201975524A08",
+    "v2_serial": "201929524E08"
+  },
+  "supply": {
+    "mode": "manual",
+    "levels": [115, 230, 300, 400, 500, 600],
+    "v1_tolerance_percent": 10.0
+  },
+  "run": {
+    "settle_s": 2.0,
+    "samples": 5,
+    "phase_check": true,
+    "supply_settle_s": 3.0
+  }
+}
