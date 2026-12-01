@@ -54,6 +54,7 @@ case "$BIN" in
         exec "$BIN" \
             --kiosk "$URL" \
             --incognito \
+            --password-store=basic \
             --noerrdialogs \
             --disable-infobars \
             --disable-session-crashed-bubble \
