@@ -31,9 +31,11 @@ Needs internet once (for system and Python packages), but no credentials.
    sudo umount /mnt
    cd ~/DTECT
    sudo bash deploy/pi/setup_pi.sh      # packages, USB rules, Python, service, dtect command
-   sudo bash deploy/pi/setup_kiosk.sh   # boot straight into the fullscreen app
-   sudo reboot
+   sudo bash deploy/pi/setup_kiosk.sh   # LAST step: the screen switches to the app
    ```
+
+   Run `setup_kiosk.sh` last. On the Pi's own screen it ends your login and switches to the
+   app (and the Pi boots into the app from now on).
 
 4. In the app: **Settings** (PIN `1234`) → check the V1/V2 meter serials → **change the PIN**.
 

@@ -107,11 +107,11 @@ systemctl daemon-reload
 for CMDLINE in /boot/firmware/cmdline.txt /boot/cmdline.txt; do
     [ -f "$CMDLINE" ] && sed -i 's/ *systemd\.unit=multi-user\.target//' "$CMDLINE"
 done
-# The kiosk owns tty1 now; for maintenance use the app's Service → Exit to terminal.
-systemctl disable getty@tty1.service >/dev/null 2>&1 || true
-systemctl stop getty@tty1.service >/dev/null 2>&1 || true
+# Enable everything BEFORE anything touches tty1: when this script is run on the Pi's own
+# screen (tty1), taking tty1 over ends this login session and this script with it.
 systemctl enable dtect-kiosk.service
-systemctl restart dtect-kiosk.service || true
+# The kiosk owns tty1 at boot; for maintenance use the app's Service → Exit to terminal.
+systemctl disable getty@tty1.service >/dev/null 2>&1 || true
 
 echo ""
 echo "============================================"
@@ -127,5 +127,11 @@ echo "   sudo KIOSK_BROWSER=cog bash deploy/pi/setup_kiosk.sh"
 echo ""
 echo " Exit the kiosk to a console:  app → Service (PIN) → Exit to terminal"
 echo "                               (or from a console: dtect terminal)"
-echo " Reboot to test:               sudo reboot"
+echo ""
+echo " Starting the kiosk now — if you are on the Pi's screen it switches to the app."
 echo "============================================"
+sleep 2
+
+# Last action: queue the kiosk start in systemd (--no-block). Its Conflicts= stops the tty1
+# login prompt; that may end this session, but the start is already queued and completes.
+systemctl restart --no-block dtect-kiosk.service || true

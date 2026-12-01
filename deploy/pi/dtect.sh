@@ -50,6 +50,15 @@ show_tty1() {
     chvt 1 2>/dev/null || true
 }
 
+start_kiosk() {
+    # Must be the LAST thing a command does. Typed on the Pi's screen (tty1), handing tty1 to
+    # the kiosk ends this login session — and this script. --no-block queues the start in
+    # systemd first; the kiosk's Conflicts= then stops the tty1 login prompt by itself.
+    echo "Starting the kiosk..."
+    sleep 1
+    systemctl start --no-block dtect-kiosk.service
+}
+
 restart_app() {
     systemctl restart dtect
     if systemctl is-active --quiet dtect-kiosk; then systemctl restart dtect-kiosk; fi
@@ -202,17 +211,15 @@ case "${1:-status}" in
         ;;
 
     kiosk)
-        systemctl stop getty@tty1.service 2>/dev/null || true
-        systemctl start dtect-kiosk.service
+        start_kiosk
         ;;
 
     kiosk-on)
         clear_boot_override
-        systemctl disable getty@tty1.service 2>/dev/null || true
         systemctl enable dtect-kiosk.service
-        systemctl stop getty@tty1.service 2>/dev/null || true
-        systemctl start dtect-kiosk.service
+        systemctl disable getty@tty1.service 2>/dev/null || true
         echo "Kiosk on: the Pi boots into D-TECT."
+        start_kiosk
         ;;
 
     kiosk-off)
