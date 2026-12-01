@@ -1,0 +1,124 @@
+{
+  "name": "Test_03",
+  "transformer_id": "test_03",
+  "type": "V-01",
+  "rated_power_va": 20.0,
+  "rated_frequency_hz": 50.0,
+  "notes": "",
+  "primary": [
+    {
+      "id": "P1",
+      "voltage": 230.0,
+      "relay_a": null,
+      "relay_b": null,
+      "start_pin": "EN+",
+      "end_pin": "EN-",
+      "wire_color_start": "#dc2626",
+      "wire_color_end": "#2563eb",
+      "dot_polarity": true,
+      "winding_type": "basic_winding",
+      "taps": [
+        {
+          "label": "T1",
+          "voltage": 115.0,
+          "relay_b": 37,
+          "pin": 37,
+          "wire_color": "#eab308"
+        }
+      ]
+    }
+  ],
+  "secondary": [
+    {
+      "id": "S1",
+      "voltage": 16.0,
+      "relay_a": 1,
+      "relay_b": 18,
+      "start_pin": 1,
+      "end_pin": 18,
+      "wire_color_start": "#dc2626",
+      "wire_color_end": "#1a1a1a",
+      "dot_polarity": true,
+      "winding_type": "basic_winding",
+      "taps": [
+        {
+          "label": "T1",
+          "voltage": 8.0,
+          "relay_b": 17,
+          "pin": 17,
+          "wire_color": "#7c3aed"
+        }
+      ]
+    }
+  ],
+  "auto_matrix": {
+    "enabled": true,
+    "energize_winding": "P1",
+    "energize_tap_index": null
+  },
+  "ratio_rules": [
+    {
+      "id": "auto_P1_tap0",
+      "excitation_segment": {
+        "node_a": "P1",
+        "node_b": "P1:end",
+        "nominal_voltage": 230.0
+      },
+      "measurement_segment": {
+        "node_a": "P1",
+        "node_b": "P1:tap0",
+        "nominal_voltage": 115.0
+      },
+      "tolerance_percent": 10.0,
+      "minimum_absolute_delta": 0.1,
+      "measurement_type": "AC",
+      "critical": true,
+      "enabled": true,
+      "_label": "P1 tap T1 (115 V)"
+    },
+    {
+      "id": "auto_S1",
+      "excitation_segment": {
+        "node_a": "P1",
+        "node_b": "P1:end",
+        "nominal_voltage": 230.0
+      },
+      "measurement_segment": {
+        "node_a": "S1",
+        "node_b": "S1:end",
+        "nominal_voltage": 16.0
+      },
+      "tolerance_percent": 10.0,
+      "minimum_absolute_delta": 0.1,
+      "measurement_type": "AC",
+      "critical": true,
+      "enabled": true,
+      "_label": "S1 full winding (16 V)"
+    },
+    {
+      "id": "auto_S1_tap0",
+      "excitation_segment": {
+        "node_a": "P1",
+        "node_b": "P1:end",
+        "nominal_voltage": 230.0
+      },
+      "measurement_segment": {
+        "node_a": "S1",
+        "node_b": "S1:tap0",
+        "nominal_voltage": 8.0
+      },
+      "tolerance_percent": 10.0,
+      "minimum_absolute_delta": 0.1,
+      "measurement_type": "AC",
+      "critical": true,
+      "enabled": true,
+      "_label": "S1 tap T1 (8 V)"
+    }
+  ],
+  "test": {
+    "supply_level": 230,
+    "tolerance_percent": 5.0,
+    "minimum_absolute_delta": 0.1,
+    "phase_check": true
+  }
+}

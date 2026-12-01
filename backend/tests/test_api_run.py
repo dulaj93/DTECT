@@ -63,6 +63,8 @@ def test_full_simulated_run_passes_and_saves(client):
     done = wait_done(client)
     assert done["verdict"] == "PASS", done["message"]
     assert all(st["status"] == "pass" for st in done["steps"])
+    # every PASS is confirmed by two independent checks
+    assert all(st["checks"] == "2✓ 0✗" and len(st["attempts"]) == 2 for st in done["steps"])
     assert done["session"] == {"tested": 1, "passed": 1, "failed": 0}
     rid = done["result_id"]
     day, stem = rid.split("/")
@@ -89,6 +91,10 @@ def test_wrong_winding_voltage_fails(client):
     done = wait_done(client)
     assert done["verdict"] == "FAIL"
     assert [s["status"] for s in done["steps"]] == ["pass", "pass", "pass", "fail", "pass"]
+    # a FAIL is only concluded after three failing checks
+    bad = done["steps"][3]
+    assert bad["checks"] == "0✓ 3✗" and len(bad["attempts"]) == 3
+    assert "out of tolerance" in bad["error"]
 
 
 def test_stop_aborts_and_opens_relays(client):
@@ -118,3 +124,39 @@ def test_settings_hide_pin_and_require_it(client):
     assert s["service_pin"] == ""
     assert client.put("/api/settings", json=s).status_code == 403
     assert client.post("/api/service/unlock", json={"pin": "1234"}).status_code == 200
+
+
+def _scripted_run(client, monkeypatch, outcomes):
+    """Run test_230 with each check's pass/fail taken from `outcomes` (step by step)."""
+    save_test_recipe(client)
+    runner = client.app.state.runner
+    real = type(runner)._measure
+    seq = iter(outcomes)
+
+    def fake(self, step, v1, v2, exc):
+        a = real(self, step, v1, v2, exc)
+        ok = next(seq, True)
+        a.update(passed=ok, error=None if ok else "scripted fail")
+        return a
+
+    monkeypatch.setattr(type(runner), "_measure", fake)
+    client.post("/api/run/prepare", json={"transformer_id": "test_230", "serial": "SN-SCRIPT"})
+    client.post("/api/run/confirm")
+    return wait_done(client)
+
+
+def test_one_bad_check_does_not_fail_a_step(client, monkeypatch):
+    # step 1: fail, pass, pass -> PASS (flagged as inconsistent); other steps pass twice
+    done = _scripted_run(client, monkeypatch, [False, True, True])
+    s = done["steps"][0]
+    assert s["status"] == "pass" and s["checks"] == "2✓ 1✗"
+    assert "inconsistent" in s["error"]
+    assert done["verdict"] == "PASS"
+
+
+def test_fail_needs_three_failing_checks(client, monkeypatch):
+    # step 1: pass, fail, fail, fail -> FAIL after 4 checks
+    done = _scripted_run(client, monkeypatch, [True, False, False, False])
+    s = done["steps"][0]
+    assert s["status"] == "fail" and s["checks"] == "1✓ 3✗" and len(s["attempts"]) == 4
+    assert done["verdict"] == "FAIL"

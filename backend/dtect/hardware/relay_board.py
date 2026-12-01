@@ -9,7 +9,7 @@ Protocol — one line per command, every reply is one line starting OK or ERR
     ROUTE B <b>         -> OK ROUTE B b         (firmware adds gates 35/36)
     OPEN                -> OK OPEN
     SUPPLY <level|OFF>  -> OK SUPPLY ...        (ERR SUPPLY_NOT_CONFIGURED until set up)
-    PHASE               -> OK PHASE 1|0
+    PHASE               -> OK PHASE 1|0 <% HIGH over 100 ms>
     STATUS              -> OK STATUS route=.. supply=.. phase=.. wd=..
 
 The firmware opens everything on its own if it hears nothing for 3 s, so the
@@ -196,10 +196,15 @@ class SerialRelayBoard:
     def supply(self, level: Optional[int]) -> None:
         self.command(f"SUPPLY {level}" if level else "SUPPLY OFF")
 
-    def phase(self) -> Optional[bool]:
-        reply = self.command("PHASE")          # "OK PHASE 1"
-        token = reply.split()[-1]
-        return {"1": True, "0": False}.get(token)
+    def phase_percent(self) -> Optional[float]:
+        """Share of HIGH samples (0–100) on the phase input over one 100 ms PHASE window."""
+        parts = self.command("PHASE").split()  # "OK PHASE 1 87" (older firmware: "OK PHASE 1")
+        try:
+            if len(parts) >= 4:
+                return float(parts[3])
+            return {"1": 100.0, "0": 0.0}.get(parts[2])
+        except (IndexError, ValueError):
+            return None
 
     def status(self) -> str:
         return self.command("STATUS")

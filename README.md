@@ -40,6 +40,7 @@ sudo reboot
 ```
 
 Other PCs on the network can open `http://<pi-address>:8000` (handy for editing recipes).
+Full step-by-step (GitHub upload, SD card, updates, backups): [docs/raspberry-pi-setup.md](docs/raspberry-pi-setup.md).
 
 ---
 
@@ -63,11 +64,17 @@ top bar is always available: it opens every relay and drops the supply.
 1. The recipe says which winding is energized and at which input level (115/230/300/400/500/600 V).
 2. The input is switched (automatic) or set by the operator (manual), then **V1 must read within ±10 %** of that level.
 3. For each step the controller closes one route (A: start relay 1–16 + end/tap relay 17–32, or B: primary tap 37–40) — the firmware adds the gate relays and never allows more than one route.
-4. After the settle time, V2 is averaged and compared with
+4. After the settle time the app waits until *N* consecutive V2 readings agree within 1 %
+   (Settings › Measurement; a step that never settles fails as "not stable"), averages them and compares with
    `expected = nominal × V1 / excitation_nominal`,
    passing when `|measured − expected| ≤ max(expected × tol %, min Δ V)`.
-5. Main windings also get the phase check (controller pin 3).
-6. Relays open, supply drops, the result is saved to `data/results/<date>/`.
+5. Full windings also get the phase check (controller pin 3), averaged over 5 × 100 ms of samples.
+   Primary-loop taps don't: they share the energized winding's start, so their polarity is fixed.
+6. **Every result is confirmed.** A step passes only after **2** passing checks and fails only
+   after **3** failing checks; each re-check opens and re-closes the route and takes fresh meter
+   and phase readings. Mixed results (e.g. fail, pass, pass) are flagged "inconsistent". The V1
+   input check uses the same 2 / 3 rule. (Settings › Measurement can raise, not lower, these.)
+7. Relays open, supply drops, the result is saved to `data/results/<date>/`.
 
 Details: [docs/user-guide.md](docs/user-guide.md) · [docs/hardware.md](docs/hardware.md) ·
 [docs/firmware-protocol.md](docs/firmware-protocol.md)
@@ -99,7 +106,7 @@ docs/               hardware, protocol, user guide, relay test map (xlsx)
 
 ```powershell
 python -m venv .venv; .venv\Scripts\pip install -r backend\requirements.txt
-.venv\Scripts\python -m pytest backend                 # 28 tests, simulator only
+.venv\Scripts\python -m pytest backend                 # 37 tests, simulator only
 .venv\Scripts\python -m uvicorn dtect.main:app --app-dir backend --reload --port 8000
 
 cd frontend; npm install

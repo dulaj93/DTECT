@@ -37,9 +37,9 @@ The host should treat either as "all outputs are now OFF".
 | `ROUTE A <a1> <a2>` | `OK ROUTE A <a1> <a2>` | Opens all 40 relays, waits 50 ms, then closes a1, a2, RL33, RL34 one at a time, 20 ms apart. `a1` = 1–16, `a2` = 17–32. |
 | `ROUTE B <b>` | `OK ROUTE B <b>` | Opens all 40 relays, waits 50 ms, then closes b, RL35, RL36 one at a time, 20 ms apart. `b` = 37–40. |
 | `OPEN` | `OK OPEN` | All 40 measurement relays OFF. **Does not change the supply** (use `SUPPLY OFF`). |
-| `SUPPLY <level>` | `OK SUPPLY <level>` | All supply channels OFF, waits 50 ms, then turns on the single channel for `<level>`. Levels: 115, 230, 300, 400, 500, 600. |
+| `SUPPLY <level>` | `OK SUPPLY <level>` | All supply channels OFF, waits 100 ms, then turns on the single channel for `<level>` (no change if that level is already on). Levels: 115, 230, 300, 400, 500, 600. |
 | `SUPPLY OFF` | `OK SUPPLY OFF` | All supply channels OFF. |
-| `PHASE` | `OK PHASE 1` / `OK PHASE 0` | Reads the phase-test input (pin 3): HIGH → 1, LOW → 0. |
+| `PHASE` | `OK PHASE <0\|1> <pct>` | Samples the phase-test input (pin 3) every 0.5 ms for 100 ms (200 samples = 5 cycles at 50 Hz). `<pct>` = share of HIGH samples (0–100); the flag is 1 when `pct ≥ 50`. Takes about 100 ms. See [Phase detection](#phase-detection). |
 | `STATUS` | `OK STATUS route=<r> supply=<s> phase=<p> wd=<ms>` | Reports state, changes nothing. |
 
 `STATUS` fields:
@@ -69,7 +69,7 @@ output is touched.
 | `ERR A1_RANGE 1-16` | `a1` not a whole number 1–16 |
 | `ERR A2_RANGE 17-32` | `a2` not a whole number 17–32 |
 | `ERR B_RANGE 37-40` | `b` not a whole number 37–40 |
-| `ERR SUPPLY_NOT_CONFIGURED` | Any `SUPPLY ...` while `SUPPLY_ENABLED` is false (current default) |
+| `ERR SUPPLY_NOT_CONFIGURED` | Any `SUPPLY ...` while `SUPPLY_ENABLED` is false |
 | `ERR BAD_LEVEL` | Level not in the supply table |
 | `ERR SUPPLY_TABLE` | The supply table points at a channel outside 1–8 (firmware config error) |
 | `ERR LINE_TOO_LONG` | Line longer than 48 characters |
@@ -98,7 +98,7 @@ Measurement relays: pin HIGH = relay ON.
    closing the new route; relays are then closed one at a time, 20 ms apart, to
    limit inrush on the 5 V rail.
 3. **A and B never together.** Starting either route opens the other.
-4. **One supply relay at a time**, also break-before-make (all off, 50 ms, one on).
+4. **One supply relay at a time**, also break-before-make (all off, 100 ms, one on).
    So the worst case is 4 measurement relays + 1 supply relay.
 5. **Safe boot.** In `setup()` every output pin is latched to its OFF level
    *before* it becomes an output, so neither the relays nor an active-low supply
@@ -124,54 +124,70 @@ the supply off before changing route, to avoid hot-switching the measurement rel
 This is a software timeout in `loop()`. It protects against the host or USB link
 dying, not against the Mega itself hanging.
 
-## Supply table: STILL TO FILL IN
+## Phase detection
+
+The phase detector's output can dip LOW for part of each AC cycle (near the zero
+crossings) even when the windings are in phase, so a single `digitalRead` gave
+random OUT results. Instead:
+
+1. **Firmware** — each `PHASE` samples pin 3 over 100 ms (whole mains cycles) and
+   reports the percentage of HIGH samples.
+2. **App** — sends `PHASE` *Settings › Phase readings averaged* times (default 5,
+   i.e. 1000 samples over 0.5 s), averages the percentages and calls the step
+   **IN** phase when the average ≥ *In-phase threshold* (default 50 %).
+
+The average is saved with every step (`phase_percent`) and shown next to IN/OUT on
+the Run and Results screens, and Service › Read phase shows each reading. Use these
+numbers to tune the threshold for the real detector: e.g. if in-phase units read
+≈ 70–95 % and reversed ones ≈ 0–10 %, a threshold of 40–50 % has a wide margin.
+
+`STATUS` still reports the instantaneous pin state (`phase=0|1`), for quick checks only.
+
+## Supply table
 
 The input-voltage module is an 8-channel relay board selecting the taps of the
-230 V source transformer. Its wiring is not confirmed yet, so the firmware ships
-with `SUPPLY_ENABLED = false` and every `SUPPLY` command replies
-`ERR SUPPLY_NOT_CONFIGURED`.
+230 V source transformer. It is **active-LOW** (pin LOW = relay ON) and wired to
+the even Mega pins D38–D52; the odd pins 39–53 next to them drive RL33–RL40.
+One relay per level; CH7 and CH8 are spare and never switched on.
+
+| Level (V) | Module channel | Mega pin |
+|---|---|---|
+| 115 | CH1 (IN1) | D38 |
+| 230 | CH2 (IN2) | D40 |
+| 300 | CH3 (IN3) | D42 |
+| 400 | CH4 (IN4) | D44 |
+| 500 | CH5 (IN5) | D46 |
+| 600 | CH6 (IN6) | D48 |
+| (spare) | CH7 (IN7) | D50 — always OFF |
+| (spare) | CH8 (IN8) | D52 — always OFF |
 
 The configuration sits in one marked block near the top of `dtect_controller.ino`:
 
 ```cpp
-const bool SUPPLY_ENABLED = false;
-const bool SUPPLY_ACTIVE_LOW = true;  // most 8-ch modules: IN low = relay ON
-
-// Module channel CH1..CH8 -> Mega pin (PLACEHOLDERS)
-const uint8_t SUPPLY_CH_PINS[8] = { 22, 24, 26, 28, 30, 32, 34, 36 };
-
-const SupplyEntry SUPPLY_TABLE[] = {
-  { 115, 1 },  // PLACEHOLDER
-  ...
-};
+const bool SUPPLY_ENABLED = true;
+const bool SUPPLY_ACTIVE_LOW = true;  // IN low = relay ON
+const uint8_t SUPPLY_CH_PINS[8] = { 38, 40, 42, 44, 46, 48, 50, 52 };
+const SupplyEntry SUPPLY_TABLE[] = { { 115, 1 }, { 230, 2 }, ... { 600, 6 } };
 ```
 
-Fill in this table from the real wiring, then copy it into the firmware:
+Switching rules:
 
-| Level (V) | Module channel | Mega pin | Confirmed |
-|---|---|---|---|
-| 115 | CH1 (placeholder) | 22 (placeholder) | no |
-| 230 | CH2 (placeholder) | 24 (placeholder) | no |
-| 300 | CH3 (placeholder) | 26 (placeholder) | no |
-| 400 | CH4 (placeholder) | 28 (placeholder) | no |
-| 500 | CH5 (placeholder) | 30 (placeholder) | no |
-| 600 | CH6 (placeholder) | 32 (placeholder) | no |
-| (spare) | CH7 | 34 (placeholder) | — |
-| (spare) | CH8 | 36 (placeholder) | — |
+- `SUPPLY <level>` turns every channel OFF, waits **100 ms**, then turns on the one
+  channel for that level. Two taps of the source transformer are never connected
+  together.
+- `SUPPLY <level>` for the level that is already on changes nothing (no dropout
+  and no second inrush) and still replies `OK SUPPLY <level>`.
+- At boot each pin is set HIGH (= OFF) *before* it becomes an output, so the
+  module never sees a LOW pulse during reset. While the Mega is in its bootloader
+  the pins float, which the module's input pull-ups read as OFF.
+- The watchdog and the app's STOP button both turn the supply OFF.
 
-Placeholder pins are free Mega pins (even 22–36) that the relay map doesn't use.
-They are driven to OFF at boot even while the supply is disabled. Avoid pins 0/1
-(USB serial), 3 (phase input) and every pin in the relay table.
+Setting `SUPPLY_ENABLED = false` makes every `SUPPLY` command reply
+`ERR SUPPLY_NOT_CONFIGURED` (the pins are still held OFF).
 
-Steps to enable:
-
-1. Set `SUPPLY_CH_PINS` to the real Mega pins wired to IN1..IN8.
-2. Set each `SUPPLY_TABLE` entry's channel number (1–8).
-3. Check `SUPPLY_ACTIVE_LOW`: with the board powered and the pin left floating
-   or HIGH, the relay must be off. If the relay is on when the pin is HIGH, set
-   it to `false`.
-4. Set `SUPPLY_ENABLED = true`, compile, upload, and test with the module's
-   output **disconnected from the transformer** first.
+Before the first energized run, test with the module's contacts **disconnected
+from the source transformer**: `SUPPLY 115` … `SUPPLY 600` must light IN1…IN6
+in order, one at a time, and `SUPPLY OFF` must turn all of them off.
 
 ## Testing by hand (Arduino Serial Monitor)
 
@@ -190,8 +206,11 @@ OPEN                 -> OK OPEN
 ROUTE A 17 20        -> ERR A1_RANGE 1-16      (nothing changes)
 ROUTE B 36           -> ERR B_RANGE 37-40
 FOO                  -> ERR UNKNOWN_CMD
-SUPPLY 230           -> ERR SUPPLY_NOT_CONFIGURED   (until the table is filled)
-PHASE                -> OK PHASE 0
+SUPPLY 230           -> OK SUPPLY 230          (module CH2 / D40 on)
+SUPPLY 600           -> OK SUPPLY 600          (CH2 off, 100 ms, CH6 / D48 on)
+SUPPLY 250           -> ERR BAD_LEVEL
+SUPPLY OFF           -> OK SUPPLY OFF
+PHASE                -> OK PHASE 1 87          (87 % of the 200 samples were HIGH)
 ```
 
 5. Watchdog check: send `ROUTE A 1 17`, then type nothing. About 3 s later all

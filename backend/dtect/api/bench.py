@@ -70,4 +70,6 @@ def set_supply(body: SupplyBody, b: Bench = Depends(bench), r: TestRunner = Depe
 
 @router.get("/phase", dependencies=[Depends(require_pin)])
 def phase(b: Bench = Depends(bench)):
-    return {"phase": b.phase()}
+    r = b.phase_reading()
+    return {"phase": r["in_phase"], "percent": r["percent"], "readings": r["readings"],
+            "threshold": b.settings.run.phase_threshold_percent}

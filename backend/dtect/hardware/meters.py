@@ -7,6 +7,7 @@ Both real and simulated meters expose the same small API:
     status()                      -> dict for the UI
     latest()                      -> float | None   (volts, None if not fresh)
     wait_average(n, since, t_out) -> float | None   (mean of n readings taken after `since`)
+    wait_stable(n, since, ...)    -> StableReading  (mean of n consecutive readings that agree)
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import logging
 import threading
 import time
 from collections import deque
+from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional
 
 log = logging.getLogger(__name__)
@@ -28,6 +30,14 @@ except ImportError:  # pragma: no cover - depends on the machine
 BRIDGES = {(0x1a86, 0xE429): "WCH", (0x10c4, 0xEA80): "CP2110"}
 VOLTAGE_MODES = {"ACV", "DCV", "ACmV", "DCmV", "AC/DC", "LPF", "AC+DC", "LozV"}
 STALE_S = 3.0
+
+
+@dataclass
+class StableReading:
+    value: Optional[float]      # mean volts (None: not enough readings at all)
+    stable: bool                # True if n consecutive readings agreed
+    spread: Optional[float]     # max − min of the readings used
+    count: int                  # readings seen after `since`
 
 
 def list_ut61() -> List[dict]:
@@ -97,6 +107,36 @@ class MeterBase:
                 return sum(fresh[:n]) / n
             time.sleep(0.05)
         return None
+
+    def wait_stable(self, n: int, since: float, tol_percent: float, tol_abs: float,
+                    timeout: float = 10.0,
+                    abort: Optional[Callable[[], bool]] = None) -> "StableReading":
+        """Mean of the first n consecutive readings after `since` that agree with each other.
+
+        Right after a relay or supply change the meter still shows the old value or is
+        auto-ranging, so the first readings can be wrong. A window of n readings is
+        accepted once max − min ≤ max(mean × tol_percent %, tol_abs). On timeout the
+        last n readings are returned with stable=False (value None if fewer than n came).
+        """
+        deadline = time.time() + timeout
+        n = max(1, n)
+        last: List[float] = []
+        while True:
+            with self._lock:
+                fresh = [v for t, v in self._samples if t > since]
+            for i in range(len(fresh) - n + 1):
+                window = fresh[i:i + n]
+                mean = sum(window) / n
+                spread = max(window) - min(window)
+                if spread <= max(abs(mean) * tol_percent / 100.0, tol_abs):
+                    return StableReading(mean, True, spread, len(fresh))
+            last = fresh[-n:]
+            if time.time() >= deadline or (abort and abort()):
+                break
+            time.sleep(0.05)
+        if len(last) < n:
+            return StableReading(None, False, None, len(last))
+        return StableReading(sum(last) / n, False, max(last) - min(last), len(fresh))
 
     def status(self) -> dict:
         v = self.latest()

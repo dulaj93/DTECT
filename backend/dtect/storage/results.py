@@ -19,7 +19,8 @@ from dtect import config
 SUMMARY_FIELDS = ["time", "transformer_id", "transformer", "serial", "operator", "verdict",
                   "passed_steps", "total_steps", "applied_voltage", "result_id"]
 STEP_FIELDS = ["index", "label", "nominal_voltage", "expected", "measured", "deviation",
-               "deviation_percent", "window", "phase", "passed", "error"]
+               "deviation_percent", "window", "spread", "phase", "phase_percent", "checks", "passed",
+               "error"]
 
 _SAFE = re.compile(r"[^A-Za-z0-9_\-]+")
 

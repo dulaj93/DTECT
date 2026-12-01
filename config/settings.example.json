@@ -19,7 +19,14 @@
   "run": {
     "settle_s": 2.0,
     "samples": 5,
+    "stable_tolerance_percent": 1.0,
+    "stable_min_delta_v": 0.02,
+    "stable_timeout_s": 10.0,
     "phase_check": true,
-    "supply_settle_s": 3.0
+    "phase_samples": 5,
+    "phase_threshold_percent": 50.0,
+    "supply_settle_s": 3.0,
+    "pass_confirmations": 2,
+    "fail_confirmations": 3
   }
 }

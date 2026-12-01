@@ -49,12 +49,17 @@ Phase-detect input: **pin 3** (HIGH = in phase).
 ## Input supply — 8-channel relay module
 
 Selects the tap of the 230 V → 115/230/300/400/500/600 V source transformer.
-**Channel/pin wiring is not confirmed yet.** Until it is:
-- firmware: `SUPPLY_ENABLED = false` (replies `ERR SUPPLY_NOT_CONFIGURED`), table in [firmware-protocol.md](firmware-protocol.md#supply-table-still-to-fill-in);
-- app: Settings › Input supply = **Manual** — the operator sets the level, V1 verifies it.
+The module is **active-LOW** (pin LOW = relay ON); one relay per level.
 
-To switch to automatic: fill the firmware table, set `SUPPLY_ENABLED = true`, upload,
-then Settings › Input supply → **Automatic**.
+| Level | 115 V | 230 V | 300 V | 400 V | 500 V | 600 V | spare | spare |
+|---|---|---|---|---|---|---|---|---|
+| Module input | IN1 | IN2 | IN3 | IN4 | IN5 | IN6 | IN7 | IN8 |
+| Mega pin | D38 | D40 | D42 | D44 | D46 | D48 | D50 | D52 |
+
+The firmware switches it (`SUPPLY_ENABLED = true`, details in
+[firmware-protocol.md](firmware-protocol.md#supply-table)). In the app, Settings ›
+Input supply → **Automatic** lets the app select the level from the recipe; **Manual**
+leaves it to the operator. Either way V1 must read within ±10 % of the level.
 
 ## Meters — UNI-T UT61B+ (USB-HID, WCH bridge 1a86:e429)
 

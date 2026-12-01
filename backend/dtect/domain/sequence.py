@@ -193,6 +193,8 @@ def _rule_to_step(recipe: Recipe, index: int, rule: Rule, phase_enabled: bool) -
         tolerance_percent=rule.tolerance_percent,
         minimum_absolute_delta=rule.minimum_absolute_delta,
         critical=rule.critical,
+        # Phase: full windings only. Primary-loop taps share the energized winding's start,
+        # so their polarity is fixed by construction and a phase check adds nothing.
         phase_check=phase_enabled and recipe.test.phase_check and not energizing
         and tap_index is None,
         route=route.to_json() if route else None, route_error=error,

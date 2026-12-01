@@ -106,10 +106,11 @@ class SimRelayBoard:
         self._cmd(f"SUPPLY {level or 'OFF'}", f"OK SUPPLY {level or 'OFF'}")
         self.world.supply = level
 
-    def phase(self) -> Optional[bool]:
-        ok = self.world.phase_ok
-        self._cmd("PHASE", f"OK PHASE {int(ok)}")
-        return ok
+    def phase_percent(self) -> Optional[float]:
+        # The real detector dips LOW near zero crossings, so "in phase" is mostly, not always, HIGH.
+        pct = random.randint(80, 100) if self.world.phase_ok else random.randint(0, 10)
+        self._cmd("PHASE", f"OK PHASE {int(pct >= 50)} {pct}")
+        return float(pct)
 
     def status(self) -> str:
         r = self.world.route

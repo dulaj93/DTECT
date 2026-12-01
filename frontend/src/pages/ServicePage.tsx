@@ -45,8 +45,10 @@ function Relays() {
 
   const apply = (body: object) => api.post<BenchStatus>("/api/bench/route", body).catch(reportError);
   const open = () => api.post("/api/bench/open").catch(reportError);
-  const readPhase = () => api.get<{ phase: boolean | null }>("/api/bench/phase")
-    .then((r) => setPhase(r.phase == null ? "no answer" : r.phase ? "IN phase (1)" : "OUT of phase (0)")).catch(reportError);
+  const readPhase = () => api.get<{ phase: boolean | null; percent: number | null; readings: number[]; threshold: number }>("/api/bench/phase")
+    .then((r) => setPhase(r.phase == null ? "no answer"
+      : `${r.phase ? "IN phase" : "OUT of phase"} — ${r.percent}% HIGH (need ≥ ${r.threshold}%; readings ${r.readings.join(", ")})`))
+    .catch(reportError);
 
   const Group = ({ title, from, to, pick, setPick, gate = false }: { title: string; from: number; to: number; pick?: number | null; setPick?: (n: number) => void; gate?: boolean }) => (
     <div className="card p-4">
@@ -92,7 +94,7 @@ function Relays() {
 
 function Supply() {
   const bench = useStore((s) => s.bench);
-  const levels = useStore((s) => s.meta?.supply_levels) ?? [];
+  const levels = useStore((s) => s.meta?.supply_levels) ?? [115, 230, 300, 400, 500, 600];
   const set = (level: number | null) => api.post("/api/bench/supply", { level }).catch(reportError);
   const manual = bench?.supply.mode !== "auto";
   return (

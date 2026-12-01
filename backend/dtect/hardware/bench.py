@@ -114,8 +114,24 @@ class Bench:
             self.world.manual_supply = level
         self.supply_now = level
 
+    def phase_reading(self) -> dict:
+        """Average several PHASE windows; in phase if the mean share of HIGH ≥ threshold.
+
+        Returns {"in_phase": bool | None, "percent": float | None, "readings": [...]};
+        in_phase is None if the controller gave no usable answer.
+        """
+        rs = self.settings.run
+        board = self.require_board()
+        readings = [p for p in (board.phase_percent() for _ in range(max(1, rs.phase_samples)))
+                    if p is not None]
+        if not readings:
+            return {"in_phase": None, "percent": None, "readings": []}
+        pct = sum(readings) / len(readings)
+        return {"in_phase": pct >= rs.phase_threshold_percent, "percent": round(pct, 1),
+                "readings": readings}
+
     def phase(self) -> Optional[bool]:
-        return self.require_board().phase()
+        return self.phase_reading()["in_phase"]
 
     def safe_off(self) -> None:
         """Open every relay and drop the supply. Never raises — used by STOP."""

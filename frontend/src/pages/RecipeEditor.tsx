@@ -1,4 +1,5 @@
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle, ArrowLeft, CheckCircle2, ListChecks, Loader2, Plus, RefreshCw, Save, Trash2, Wand2, XCircle, Zap,
@@ -429,26 +430,71 @@ function RelaysTab({ recipe, update, setRecipe }: { recipe: Recipe; update: Upda
   );
 }
 
+// Same list as WIRE_COLORS in backend/dtect/domain/recipe.py; used until /api/meta has loaded.
+const FALLBACK_WIRE_COLORS: Record<string, string> = {
+  Black: "#1a1a1a", Brown: "#7c4a1e", Red: "#dc2626", Orange: "#ea580c", Yellow: "#eab308", Green: "#16a34a",
+  Blue: "#2563eb", Violet: "#7c3aed", Grey: "#6b7280", "Y/G": "#65a30d", White: "#ffffff", Clear: "#cbd5e1",
+};
+
 function ColorPicker({ value, onChange }: { value: string; onChange: (c: string) => void }) {
-  const colors = useStore((s) => s.meta?.wire_colors) ?? {};
-  const [open, setOpen] = useState(false);
+  const loaded = useStore((s) => s.meta?.wire_colors);
+  const colors = loaded && Object.keys(loaded).length ? loaded : FALLBACK_WIRE_COLORS;
+  // Popup position (fixed, viewport coords) — null = closed.
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const popup = useRef<HTMLDivElement>(null);
   const name = Object.entries(colors).find(([, h]) => h.toLowerCase() === value?.toLowerCase())?.[0] ?? value;
+
+  const toggle = () => {
+    if (pos || !button.current) { setPos(null); return; }
+    // The table sits in a scrolling panel; a popup inside it gets cut off on the lower
+    // rows. Float it over the page instead, right-aligned to the button, opening upwards
+    // when there is not enough room below.
+    const r = button.current.getBoundingClientRect();
+    const W = 288, H = 4 * 44 + 16, gap = 4;
+    const left = Math.max(8, Math.min(r.right - W, window.innerWidth - W - 8));
+    const top = r.bottom + gap + H <= window.innerHeight - 8 ? r.bottom + gap : Math.max(8, r.top - gap - H);
+    setPos({ left, top });
+  };
+
+  // Close on a click outside, Esc, scrolling or resizing (only one picker open at a time).
+  useEffect(() => {
+    if (!pos) return;
+    const inside = (t: EventTarget | null) =>
+      !!t && (button.current?.contains(t as Node) || popup.current?.contains(t as Node));
+    const onDown = (e: PointerEvent) => { if (!inside(e.target)) setPos(null); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setPos(null); };
+    const onMove = (e: Event) => { if (!inside(e.target)) setPos(null); };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", onMove, true);
+    window.addEventListener("resize", onMove);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", onMove, true);
+      window.removeEventListener("resize", onMove);
+    };
+  }, [pos]);
+
   return (
-    <div className="relative">
-      <button type="button" className="btn btn-sm w-36 justify-start" onClick={() => setOpen(!open)}>
-        <span className="w-5 h-5 rounded-full border border-slate-400" style={{ background: value }} /> {name}
+    <>
+      <button ref={button} type="button" className="btn btn-sm w-36 justify-start" onClick={toggle}>
+        <span className="w-5 h-5 rounded-full border border-slate-400 shrink-0" style={{ background: value }} /> {name}
       </button>
-      {open && (
-        <div className="absolute z-30 mt-1 card p-2 grid grid-cols-3 gap-1 w-72 shadow-xl">
+      {pos && createPortal(
+        <div ref={popup} style={{ position: "fixed", left: pos.left, top: pos.top, width: 288 }}
+             className="z-50 card p-2 grid grid-cols-3 gap-1 shadow-xl">
           {Object.entries(colors).map(([n, hex]) => (
-            <button key={n} type="button" className={`flex items-center gap-2 px-2 py-2 rounded-lg text-sm hover:bg-slate-100 ${hex === value ? "bg-brand-50 font-bold" : ""}`}
-                    onClick={() => { onChange(hex); setOpen(false); }}>
+            <button key={n} type="button" className={`flex items-center gap-2 px-2 py-2 rounded-lg text-sm hover:bg-slate-100 ${hex.toLowerCase() === value?.toLowerCase() ? "bg-brand-50 font-bold" : ""}`}
+                    onClick={() => { onChange(hex); setPos(null); }}>
               <span className="w-5 h-5 rounded-full border border-slate-400 shrink-0" style={{ background: hex }} /> {n}
             </button>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
-    </div>
+    </>
   );
 }
 

@@ -40,6 +40,7 @@ def test_generated_order_is_own_taps_then_windings():
     steps = build_steps(r)
     assert steps[0].route["kind"] == "B" and steps[0].route["b"] == 37
     assert steps[1].route["relays"] == [1, 17, 33, 34]
+    # phase: full windings only (not primary-loop taps, not secondary taps)
     assert steps[1].phase_check and not steps[2].phase_check and not steps[0].phase_check
     assert validate_recipe(r) == [] or all(i.level == "warning" for i in validate_recipe(r))
 

@@ -315,12 +315,19 @@ function StepTable({ steps, current }: { steps: RunStep[]; current: number }) {
                   {s.route ? `relays ${s.route.relays.slice(0, s.route.kind === "A" ? 2 : 1).join(" + ")}` : s.route_error}
                   {" · "}±{s.tolerance_percent}%
                 </div>
+                {s.error && <div className="text-xs text-fail-600 font-semibold">{s.error}</div>}
               </td>
               <td className="text-right tabular-nums">{fmtV(s.expected ?? null)}</td>
               <td className="text-right tabular-nums font-bold">{fmtV(s.measured ?? null)}</td>
               <td className="text-right tabular-nums text-slate-500">{s.deviation_percent != null ? `${s.deviation_percent.toFixed(1)}%` : "—"}</td>
-              <td>{s.phase_check ? (s.phase === true ? <span className="text-pass-600 font-bold">IN</span> : s.phase === false ? <span className="text-fail-600 font-bold">OUT</span> : "…") : <span className="text-slate-300">—</span>}</td>
-              <td><StatusPill status={s.status} /></td>
+              <td>
+                {s.phase_check ? (s.phase === true ? <span className="text-pass-600 font-bold">IN</span> : s.phase === false ? <span className="text-fail-600 font-bold">OUT</span> : "…") : <span className="text-slate-300">—</span>}
+                {s.phase_percent != null && <span className="text-xs text-slate-400 ml-1">{s.phase_percent.toFixed(0)}%</span>}
+              </td>
+              <td>
+                <StatusPill status={s.status} />
+                {s.checks && <div className="text-xs text-slate-400 mt-1 tabular-nums" title="passing / failing independent checks">checks {s.checks}</div>}
+              </td>
             </tr>
           ))}
         </tbody>

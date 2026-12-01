@@ -103,6 +103,11 @@ export interface RunStep extends Step {
   deviation_percent?: number | null;
   window?: number;
   phase?: boolean | null | string;
+  phase_percent?: number | null;   // average share of HIGH on the phase input
+  spread?: number | null;          // max − min of the V2 readings used
+  error?: string | null;           // e.g. "V2 reading not stable"
+  checks?: string;                 // "2✓ 0✗": passing / failing independent checks
+  attempts?: { measured: number | null; applied: number | null; passed: boolean; error: string | null }[];
   passed?: boolean;
 }
 
@@ -173,7 +178,12 @@ export interface Settings {
   hardware: { simulate: boolean; relay_port: string; relay_baud: number; heartbeat_s: number };
   meters: { v1_serial: string; v2_serial: string };
   supply: { mode: "manual" | "auto"; levels: number[]; v1_tolerance_percent: number };
-  run: { settle_s: number; samples: number; phase_check: boolean; supply_settle_s: number };
+  run: {
+    settle_s: number; samples: number; phase_check: boolean; supply_settle_s: number;
+    stable_tolerance_percent: number; stable_min_delta_v: number; stable_timeout_s: number;
+    phase_samples: number; phase_threshold_percent: number;
+    pass_confirmations: number; fail_confirmations: number;
+  };
 }
 
 export interface ResultSummary {

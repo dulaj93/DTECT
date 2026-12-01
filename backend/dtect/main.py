@@ -88,6 +88,8 @@ def spa(path: str):
         return FileResponse(target)
     index = config.WEB_DIR / "index.html"
     if index.exists():
-        return FileResponse(index)
+        # Always revalidate the page, so a rebuilt frontend (new hashed assets) is picked
+        # up on the next load instead of the browser running a cached old version.
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
     return HTMLResponse("<h2>D-TECT backend is running.</h2><p>The frontend has not been built yet "
                         "(cd frontend && npm install && npm run build).</p>")

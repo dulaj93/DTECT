@@ -24,6 +24,7 @@ from dtect.domain.routing import Route
 from dtect.domain.rules import check_ordering, compute_ratio, evaluate
 from dtect.domain.sequence import build_steps, validate_recipe
 from dtect.hardware.bench import Bench
+from dtect.hardware.meters import MeterBase, StableReading
 from dtect.storage import recipes as recipe_store
 from dtect.storage import results as result_store
 
@@ -200,46 +201,62 @@ class TestRunner:
                               else f"Checking input voltage ({level} V)…")
             self.bench.set_supply(level)
             self._sleep(st.run.supply_settle_s if st.supply.mode == "auto" else 0.5)
-            applied = v1.wait_average(3, time.time(), timeout=8.0, abort=self._abort.is_set)
-            if self._abort.is_set():
-                raise _Abort()
-            if applied is None:
-                raise RunError("V1 meter is not giving a voltage reading — check the meter and its mode (AC V)")
-            tol = st.supply.v1_tolerance_percent / 100.0
-            if abs(applied - level) > level * tol:
-                raise RunError(f"Input voltage is {applied:.1f} V but this test needs {level} V "
-                               f"(±{st.supply.v1_tolerance_percent:g} %)")
+            self._check_input(v1, level)
 
-            # 2. steps
+            # 2. steps — every result is confirmed by repeated, independent measurements:
+            #    PASS needs pass_confirmations passing checks, FAIL needs fail_confirmations
+            #    failing checks; each re-check re-makes the route and reads fresh values.
+            need_pass = max(2, st.run.pass_confirmations)   # policy: never fewer than 2 / 3
+            need_fail = max(3, st.run.fail_confirmations)
             for i, step in enumerate(self.steps):
                 with self._lock:
                     self.current = i
                     step["status"] = "measuring"
-                self._set_message(f"Measuring {step['label']}")
                 if not step["route"]:
                     raise RunError(f"Step {i + 1} has no relay route: {step['route_error']}")
-                self.bench.route(Route(**{k: step["route"][k] for k in ("kind", "a1", "a2", "b")}))
-                self._sleep(st.run.settle_s)
-                since = time.time()
-                measured = v2.wait_average(st.run.samples, since, timeout=10.0, abort=self._abort.is_set)
-                applied = v1.wait_average(2, since, timeout=5.0, abort=self._abort.is_set)
-                if self._abort.is_set():
-                    raise _Abort()
-                if measured is None or applied is None:
-                    raise RunError(f"No reading from the {'V2' if measured is None else 'V1'} meter")
-                applied_readings.append(applied)
-                ratio = compute_ratio(applied, step["excitation_nominal"] or exc_nominal)
-                v = evaluate(measured, step["nominal_voltage"] * ratio,
-                             step["tolerance_percent"], step["minimum_absolute_delta"])
-                phase = self.bench.phase() if step["phase_check"] else None
-                passed = v.passed and phase is not False
+                route = Route(**{k: step["route"][k] for k in ("kind", "a1", "a2", "b")})
+                attempts: List[dict] = []
+                passes = fails = 0
+                while passes < need_pass and fails < need_fail:
+                    n = len(attempts) + 1
+                    if n == 1:
+                        self._set_message(f"Measuring {step['label']}")
+                    elif fails:
+                        self._set_message(f"Re-checking {step['label']} (check {n}: "
+                                          f"{fails} fail{'s' if fails > 1 else ''} so far)")
+                    else:
+                        self._set_message(f"Confirming {step['label']} (check {n})")
+                    if n > 1:
+                        self.bench.open_all()          # re-make the contacts for an independent check
+                        self._sleep(0.3)
+                    self.bench.route(route)
+                    self._sleep(st.run.settle_s)
+                    a = self._measure(step, v1, v2, exc_nominal)
+                    attempts.append(a)
+                    if a["passed"]:
+                        passes += 1
+                    else:
+                        fails += 1
+                    with self._lock:      # show the latest check live
+                        step.update({k: a[k] for k in self._SHOWN}, checks=f"{passes}✓ {fails}✗")
+                    self._notify()
+                if all(a["measured"] is None for a in attempts):
+                    raise RunError(f"No reading from the V2 meter on {step['label']} — check the meter")
+
+                passed = passes >= need_pass
+                same = [a for a in attempts if a["passed"] == passed]
+                rep = ([a for a in same if a["measured"] is not None] or same)[-1]   # reported check
+                errors = [rep["error"]] if rep["error"] else []
+                if passes and fails:
+                    errors.append(f"inconsistent checks: {passes} pass / {fails} fail — "
+                                  f"check the connections")
+                if rep["applied"] is not None:
+                    applied_readings.append(rep["applied"])
                 with self._lock:
-                    step.update(status="pass" if passed else "fail", measured=round(measured, 4),
-                                applied=round(applied, 3), expected=round(v.expected, 4),
-                                deviation=round(v.deviation, 4),
-                                deviation_percent=None if v.deviation_percent == float("inf")
-                                else round(v.deviation_percent, 2),
-                                window=round(v.window, 4), phase=phase, passed=passed)
+                    step.update({k: rep[k] for k in self._SHOWN},
+                                status="pass" if passed else "fail", passed=passed,
+                                error="; ".join(errors) or None, attempts=attempts,
+                                checks=f"{passes}✓ {fails}✗")
                 self._notify()
             self.bench.open_all()
 
@@ -247,7 +264,7 @@ class TestRunner:
             critical_fail = any(not s["passed"] for s in self.steps if s["critical"])
             ok_order, problems = check_ordering(
                 {s["nominal_voltage"]: s["measured"] for s in self.steps
-                 if s["tap_index"] is None and not s["energizing_tap"]})
+                 if s["tap_index"] is None and not s["energizing_tap"] and s.get("measured") is not None})
             notes = problems if not ok_order else []
             self._finish("FAIL" if critical_fail else "PASS",
                          "Unit passed" if not critical_fail else
@@ -264,6 +281,85 @@ class TestRunner:
             if self.verdict in ("PASS", "FAIL"):
                 self._save()
             self._notify()
+
+    # step fields copied from the chosen check
+    _SHOWN = ("measured", "applied", "expected", "deviation", "deviation_percent", "window",
+              "phase", "phase_percent", "spread", "error")
+
+    def _check_input(self, v1: MeterBase, level: int) -> None:
+        """V1 must read within tolerance of `level` on pass_confirmations separate checks;
+        the run stops only after fail_confirmations bad checks."""
+        rs, sup = self.bench.settings.run, self.bench.settings.supply
+        need_ok, need_bad = max(2, rs.pass_confirmations), max(3, rs.fail_confirmations)
+        ok = bad = 0
+        reason = ""
+        while ok < need_ok and bad < need_bad:
+            if ok + bad:
+                self._set_message(f"Checking input voltage ({level} V) again — check {ok + bad + 1}")
+                self._sleep(1.0)
+            r = self._stable(v1, 3, time.time())
+            if r.value is None:
+                reason = "V1 meter is not giving a voltage reading — check the meter and its mode (AC V)"
+            elif not r.stable:
+                reason = f"Input voltage (V1) is not steady — readings vary by {r.spread:.2f} V"
+            elif abs(r.value - level) > level * sup.v1_tolerance_percent / 100.0:
+                reason = (f"Input voltage is {r.value:.1f} V but this test needs {level} V "
+                          f"(±{sup.v1_tolerance_percent:g} %)")
+            else:
+                ok += 1
+                continue
+            bad += 1
+        if ok < need_ok:
+            raise RunError(f"{reason} (confirmed on {bad} checks)")
+
+    def _measure(self, step: dict, v1: MeterBase, v2: MeterBase, exc_nominal: float) -> dict:
+        """One independent check of a step (route already closed and settled)."""
+        rs = self.bench.settings.run
+        since = time.time()
+        r2 = self._stable(v2, rs.samples, since)
+        ra = self._stable(v1, 3, since)
+        ph = self.bench.phase_reading() if step["phase_check"] else None
+        phase = ph["in_phase"] if ph else None
+        errors = []
+        if r2.value is None or ra.value is None:
+            errors.append(f"no reading from the {'V2' if r2.value is None else 'V1'} meter")
+        else:
+            if not r2.stable:
+                errors.append(f"V2 reading not stable (spread {r2.spread:.3f} V)")
+            if not ra.stable:
+                errors.append(f"V1 reading not stable (spread {ra.spread:.2f} V)")
+        if ph and phase is None:
+            errors.append("no phase reading")
+        a = {k: None for k in self._SHOWN}
+        a.update(measured=None if r2.value is None else round(r2.value, 4),
+                 applied=None if ra.value is None else round(ra.value, 3),
+                 phase=phase, phase_percent=ph["percent"] if ph else None,
+                 spread=None if r2.spread is None else round(r2.spread, 4))
+        passed = False
+        if r2.value is not None and ra.value is not None:
+            ratio = compute_ratio(ra.value, step["excitation_nominal"] or exc_nominal)
+            v = evaluate(r2.value, step["nominal_voltage"] * ratio,
+                         step["tolerance_percent"], step["minimum_absolute_delta"])
+            a.update(expected=round(v.expected, 4), deviation=round(v.deviation, 4),
+                     deviation_percent=None if v.deviation_percent == float("inf")
+                     else round(v.deviation_percent, 2), window=round(v.window, 4))
+            passed = v.passed and phase is not False and not errors
+            if not v.passed:
+                errors.append(f"out of tolerance ({v.deviation_percent:+.1f} %)"
+                              if v.deviation_percent != float("inf") else "out of tolerance")
+            if phase is False:
+                errors.append(f"phase OUT ({ph['percent']:.0f} % HIGH)")
+        a.update(passed=passed, error="; ".join(errors) or None, t=round(time.time(), 2))
+        return a
+
+    def _stable(self, meter: MeterBase, n: int, since: float) -> StableReading:
+        """Wait for n agreeing readings (see MeterBase.wait_stable); raises _Abort on STOP."""
+        rs = self.bench.settings.run
+        r = meter.wait_stable(n, since, rs.stable_tolerance_percent, rs.stable_min_delta_v,
+                              timeout=rs.stable_timeout_s, abort=self._abort.is_set)
+        if self._abort.is_set():
+            raise _Abort()
+        return r
 
     def _set_message(self, text: str) -> None:
         with self._lock:

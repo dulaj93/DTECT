@@ -113,12 +113,22 @@ function ResultDetail({ r, onClose }: { r: FullResult; onClose: () => void }) {
         <tbody>
           {r.steps.map((s, i) => (
             <tr key={i} className={s.passed ? "" : "bg-fail-50"}>
-              <td>{i + 1}</td><td className="font-semibold">{s.label}</td>
+              <td>{i + 1}</td>
+              <td>
+                <div className="font-semibold">{s.label}</div>
+                {s.error && <div className="text-xs text-fail-600">{s.error}</div>}
+              </td>
               <td className="text-right tabular-nums">{fmtV(s.expected ?? null)}</td>
               <td className="text-right tabular-nums font-bold">{fmtV(s.measured ?? null)}</td>
               <td className="text-right tabular-nums">{s.deviation_percent != null ? `${s.deviation_percent.toFixed(1)}%` : "—"}</td>
-              <td>{s.phase || "—"}</td>
-              <td><Verdict v={s.passed ? "PASS" : s.status === "skipped" ? "SKIPPED" : "FAIL"} /></td>
+              <td>
+                {s.phase || "—"}
+                {s.phase_percent != null && <span className="text-xs text-slate-400 ml-1">{s.phase_percent.toFixed(0)}%</span>}
+              </td>
+              <td>
+                <Verdict v={s.passed ? "PASS" : s.status === "skipped" ? "SKIPPED" : "FAIL"} />
+                {s.checks && <div className="text-xs text-slate-400 tabular-nums">checks {s.checks}</div>}
+              </td>
             </tr>
           ))}
         </tbody>

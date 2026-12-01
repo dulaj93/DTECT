@@ -90,42 +90,47 @@ const uint8_t B_GATE_1 = 35, B_GATE_2 = 36;
 const uint8_t B_MIN = 37, B_MAX = 40;
 
 // =============================================================================
-// SUPPLY (input-voltage) 8-channel relay module  ---  FILL THIS IN
+// SUPPLY (input-voltage) 8-channel relay module
 // -----------------------------------------------------------------------------
-// The level -> channel -> pin wiring is NOT confirmed yet. Until it is:
-//   - SUPPLY_ENABLED stays false and every "SUPPLY ..." command replies
-//     "ERR SUPPLY_NOT_CONFIGURED".
-//   - The pins below are PLACEHOLDERS on free Mega pins (even pins 22-36,
-//     not used by the relay map). They are still driven to OFF at boot.
-// To enable: wire the module, correct SUPPLY_CH_PINS and SUPPLY_TABLE,
-// check SUPPLY_ACTIVE_LOW, then set SUPPLY_ENABLED = true.
+// Selects one tap of the 230 V source transformer. Module IN1..IN8 are wired
+// to the even pins D38..D52 (the odd pins 39..53 drive RL33..RL40).
+// The module is active-LOW: pin LOW = relay ON, HIGH = OFF.
+// One relay per level; CH7/CH8 are spare and never switched on.
 // =============================================================================
-const bool SUPPLY_ENABLED = false;
-const bool SUPPLY_ACTIVE_LOW = true;  // most 8-ch modules: IN low = relay ON
+const bool SUPPLY_ENABLED = true;
+const bool SUPPLY_ACTIVE_LOW = true;  // IN low = relay ON
 
-// Module channel CH1..CH8 -> Mega pin (PLACEHOLDERS)
-const uint8_t SUPPLY_CH_PINS[8] = { 22, 24, 26, 28, 30, 32, 34, 36 };
+// Module channel CH1..CH8 -> Mega pin
+const uint8_t SUPPLY_CH_PINS[8] = { 38, 40, 42, 44, 46, 48, 50, 52 };
 const uint8_t SUPPLY_CH_COUNT = 8;
 
 struct SupplyEntry {
   uint16_t volts;    // level as typed in "SUPPLY <level>"
-  uint8_t channel;   // module channel 1..8 (PLACEHOLDER)
+  uint8_t channel;   // module channel 1..8
 };
 const SupplyEntry SUPPLY_TABLE[] = {
-  { 115, 1 },  // PLACEHOLDER
-  { 230, 2 },  // PLACEHOLDER
-  { 300, 3 },  // PLACEHOLDER
-  { 400, 4 },  // PLACEHOLDER
-  { 500, 5 },  // PLACEHOLDER
-  { 600, 6 },  // PLACEHOLDER
+  { 115, 1 },  // CH1 / D38
+  { 230, 2 },  // CH2 / D40
+  { 300, 3 },  // CH3 / D42
+  { 400, 4 },  // CH4 / D44
+  { 500, 5 },  // CH5 / D46
+  { 600, 6 },  // CH6 / D48
 };
 const uint8_t SUPPLY_LEVELS = sizeof(SUPPLY_TABLE) / sizeof(SUPPLY_TABLE[0]);
 // =============================================================================
 
 // Timing
 const unsigned long WATCHDOG_MS = 3000;
-const unsigned int BREAK_GAP_MS = 50;   // all-off -> first close
-const unsigned int STEP_GAP_MS = 20;    // between successive relay closes
+const unsigned int BREAK_GAP_MS = 50;    // all-off -> first close (routes)
+const unsigned int SUPPLY_GAP_MS = 100;  // supply tap change: old off -> new on
+const unsigned int STEP_GAP_MS = 20;     // between successive relay closes
+
+// PHASE: the detector output can dip LOW near AC zero crossings even when the
+// windings are in phase, so one digitalRead is not trusted. PHASE samples the
+// input over whole mains cycles and reports the share of HIGH samples.
+const unsigned long PHASE_WINDOW_US = 100000UL;  // 100 ms = 5 cycles @ 50 Hz, 6 @ 60 Hz
+const unsigned long PHASE_SAMPLE_US = 500UL;     // 200 samples per window
+const uint8_t PHASE_HIGH_PERCENT = 50;           // >= this share HIGH -> "1"
 
 // State
 enum RouteType : uint8_t { ROUTE_NONE, ROUTE_A, ROUTE_B };
@@ -317,19 +322,40 @@ bool cmdSupply() {
     return false;
   }
 
-  supplyAllOff();
-  delay(BREAK_GAP_MS);
-  supplyChWrite(ch - 1, true);
-  supplyIdx = idx;
+  // Re-selecting the active level leaves it on (no dropout / re-inrush).
+  if (idx != supplyIdx) {
+    supplyAllOff();
+    delay(SUPPLY_GAP_MS);
+    supplyChWrite(ch - 1, true);
+    supplyIdx = idx;
+  }
   Serial.print(F("OK SUPPLY "));
   Serial.println(SUPPLY_TABLE[idx].volts);
   return true;
 }
 
+// Percentage (0-100) of HIGH samples on PH_Test over PHASE_WINDOW_US.
+uint8_t samplePhasePercent() {
+  unsigned int total = 0, high = 0;
+  unsigned long start = micros();
+  unsigned long next = start;
+  while (micros() - start < PHASE_WINDOW_US) {
+    if ((long)(micros() - next) >= 0) {
+      next += PHASE_SAMPLE_US;
+      total++;
+      if (digitalRead(PH_Test) == HIGH) high++;
+    }
+  }
+  return total ? (uint8_t)((high * 100UL + total / 2) / total) : 0;
+}
+
 bool cmdPhase() {
   if (nextTok() != NULL) { Serial.println(F("ERR BAD_ARGS")); return false; }
+  uint8_t pct = samplePhasePercent();
   Serial.print(F("OK PHASE "));
-  Serial.println(digitalRead(PH_Test) == HIGH ? 1 : 0);
+  Serial.print(pct >= PHASE_HIGH_PERCENT ? 1 : 0);
+  Serial.print(' ');
+  Serial.println(pct);
   return true;
 }
 

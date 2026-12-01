@@ -37,6 +37,14 @@ export const useStore = create<AppState>((set) => ({
   dismiss: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 }));
 
+/** Wire colours, supply levels, relay groups (plain fetch: api.ts imports this module). */
+function loadMeta() {
+  fetch("/api/meta")
+    .then((r) => (r.ok ? r.json() : null))
+    .then((meta: Meta | null) => { if (meta) useStore.setState({ meta }); })
+    .catch(() => { /* retried on the next WebSocket connect */ });
+}
+
 /** One WebSocket for live run + bench data; reconnects forever. */
 export function startLiveConnection() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
@@ -46,6 +54,8 @@ export function startLiveConnection() {
     ws.onopen = () => {
       retry = 500;
       useStore.setState({ connected: true });
+      // The browser can open before the server is up, so (re)load meta once connected.
+      if (!useStore.getState().meta) loadMeta();
     };
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
