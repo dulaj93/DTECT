@@ -65,8 +65,12 @@ cat > "$SERVICE_FILE" << EOF
 [Unit]
 Description=D-TECT Kiosk (fullscreen locked browser)
 # Start after the backend and the login/seat services are ready.
-After=dtect.service systemd-user-sessions.service seatd.service
-Wants=dtect.service
+After=dtect.service systemd-user-sessions.service seatd.service systemd-logind.service dbus.socket
+Wants=dtect.service dbus.socket systemd-logind.service
+# Take tty1 over from the console login prompt (otherwise the kiosk waits forever for it).
+Conflicts=getty@tty1.service
+After=getty@tty1.service
+ConditionPathExists=/dev/tty1
 
 [Service]
 Type=simple
@@ -74,7 +78,10 @@ User=$PI_USER
 # A real login session so XDG_RUNTIME_DIR / seat access are set up (pam_systemd).
 PAMName=login
 TTYPath=/dev/tty1
-StandardInput=tty
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
 StandardOutput=journal
 StandardError=journal
 UtmpIdentifier=tty1
@@ -96,6 +103,9 @@ echo "[4/4] Enabling boot-to-kiosk..."
 # Boot to the multi-user (console) target; the service grabs tty1 for the kiosk.
 systemctl set-default graphical.target >/dev/null 2>&1 || systemctl set-default multi-user.target
 systemctl daemon-reload
+# The kiosk owns tty1 now; the console login moves to tty2 (Ctrl+Alt+F2).
+systemctl disable getty@tty1.service >/dev/null 2>&1 || true
+systemctl stop getty@tty1.service >/dev/null 2>&1 || true
 systemctl enable dtect-kiosk.service
 systemctl restart dtect-kiosk.service || true
 
