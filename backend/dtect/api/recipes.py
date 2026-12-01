@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 
+from dtect.api.settings import kiosk_exit_available
 from dtect.domain.recipe import SUPPLY_LEVELS, WIRE_COLORS, Recipe
 from dtect.domain.routing import RoutingError
 from dtect.domain.sequence import auto_assign_relays, build_steps, generate_rules, validate_recipe
@@ -18,6 +19,7 @@ def meta():
         "supply_levels": list(SUPPLY_LEVELS),
         "relay_groups": {"A1": [1, 16], "A2": [17, 32], "B": [37, 40],
                          "gates_a": [33, 34], "gates_b": [35, 36]},
+        "kiosk_exit": kiosk_exit_available(),   # Pi kiosk: Service → Exit to terminal
     }
 
 

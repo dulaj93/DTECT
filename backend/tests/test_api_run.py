@@ -126,6 +126,15 @@ def test_settings_hide_pin_and_require_it(client):
     assert client.post("/api/service/unlock", json={"pin": "1234"}).status_code == 200
 
 
+def test_exit_to_terminal_needs_pin_and_the_pi_command(client, monkeypatch):
+    from dtect.api import settings as settings_api
+    assert client.post("/api/service/terminal").status_code == 403
+    monkeypatch.setattr(settings_api, "DTECT_COMMAND", "/nonexistent/dtect")
+    assert client.get("/api/meta").json()["kiosk_exit"] is False
+    r = client.post("/api/service/terminal", headers={"X-Service-Pin": "1234"})
+    assert r.status_code == 400 and "Raspberry Pi" in r.json()["detail"]
+
+
 def _scripted_run(client, monkeypatch, outcomes):
     """Run test_230 with each check's pass/fail taken from `outcomes` (step by step)."""
     save_test_recipe(client)

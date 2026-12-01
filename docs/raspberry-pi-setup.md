@@ -1,111 +1,101 @@
-# D-TECT on Raspberry Pi — setup via GitHub
+# D-TECT on Raspberry Pi — setup and maintenance
 
-The code goes **Windows PC → GitHub (private repo) → Raspberry Pi**.
-The Pi never needs Node.js: the built web app in `backend/dtect/web/` is committed.
+**Production rule: the Pi never holds GitHub (or any personal) credentials.**
+Code lives in GitHub and is edited on the PC. The Pi receives new versions on a
+**USB stick** as a single update file made from a Git commit, so every bench version
+matches a commit.
 
-What is **not** in Git (stays on each machine): `config/settings.json`, `data/` (results),
-`.venv/`, `frontend/node_modules/`.
+```
+PC (Git, GitHub) ──make_update.ps1──▶ dtect-update-….tar.gz ──USB stick──▶ Pi: dtect update
+```
+
+What stays on the Pi and is never touched by an update: `config/settings.json`,
+`data/` (results), the Python environment, and recipes edited on the bench
+(an update only *adds* new recipes; it never overwrites existing ones).
 
 ---
 
-## 1. Windows — upload to GitHub (once)
+## 1. New Pi — first install
 
-Run in `03_Build\DTECT`:
+Needs internet once (for system and Python packages), but no credentials.
 
-```powershell
-git add -A
-git commit -m "D-TECT: Pi deployment"
-gh repo create DTECT --private --source . --remote origin --push
-```
+1. **SD card:** flash **Raspberry Pi OS Lite (64-bit)** with Raspberry Pi Imager.
+   In *OS customisation* set hostname (e.g. `dtect-1`), username/password, Wi-Fi or
+   Ethernet, timezone.
+2. **PC:** make the update file (see section 3) and copy it to a FAT32/exFAT USB stick.
+3. **Pi** (keyboard + screen), with the stick plugged in:
 
-Keep the repo **private** — `config/settings.example.json` holds the meter serials and the
-default service PIN.
+   ```bash
+   sudo mount /dev/sda1 /mnt
+   tar xzf /mnt/dtect-update-*.tar.gz -C ~ && mv ~/dtect ~/DTECT
+   sudo umount /mnt
+   cd ~/DTECT
+   sudo bash deploy/pi/setup_pi.sh      # packages, USB rules, Python, service, dtect command
+   sudo bash deploy/pi/setup_kiosk.sh   # boot straight into the fullscreen app
+   sudo reboot
+   ```
 
-## 2. Raspberry Pi — prepare the SD card
+4. In the app: **Settings** (PIN `1234`) → check the V1/V2 meter serials → **change the PIN**.
 
-1. Flash **Raspberry Pi OS Lite (64-bit)** with Raspberry Pi Imager.
-   Lite (no desktop) is best: the kiosk takes over the screen itself.
-2. In Imager's *OS customisation* set: hostname (e.g. `dtect-1`), username/password,
-   Wi-Fi (or use Ethernet), locale/timezone, and **enable SSH**.
-3. Boot the Pi, then from the PC: `ssh <user>@dtect-1.local`
+The Arduino firmware (`firmware/dtect_controller`) is flashed from the PC with the
+Arduino IDE.
 
-## 3. Raspberry Pi — download the project
+## 2. Maintenance on the bench (no PC, no SSH)
 
-```bash
-sudo apt update && sudo apt install -y git gh
-gh auth login          # GitHub.com → HTTPS → "Login with a web browser" → enter the code on your PC
-git clone https://github.com/<your-account>/DTECT.git ~/DTECT
-cd ~/DTECT
-```
+**Leave the kiosk:** app → **Service** → enter PIN → **Exit to terminal** → log in.
+(Only shown on the Pi. A reboot always returns to the kiosk.)
 
-(`gh auth login` lets the Pi read the private repo. Alternative: a read-only fine-grained
-access token used as the password when cloning.)
+Then use the `dtect` command:
 
-## 4. Raspberry Pi — install
+| Command | What it does |
+|---|---|
+| `dtect status` | what is running, installed version, address |
+| `dtect update` | install the newest update file from the plugged-in USB stick |
+| `dtect rollback` | go back to the version before the last update |
+| `dtect kiosk` | back to the app now |
+| `dtect kiosk-off` | boot to the login prompt from now on (long maintenance) |
+| `dtect kiosk-on` | boot into the app again (production) |
 
-```bash
-sudo bash deploy/pi/setup_pi.sh      # packages, USB rules, Python venv, dtect.service (port 8000)
-```
-
-Check it: open `http://dtect-1.local:8000` from the PC. Then the touchscreen kiosk:
-
-```bash
-sudo bash deploy/pi/setup_kiosk.sh   # boot straight into the fullscreen app
-sudo reboot
-```
-
-## 5. First start on the bench
-
-1. Plug in the Arduino Mega controller and both UT61B+ meters
-   (re-plug the meters once after setup so the USB rule applies).
-2. In the app: **Settings** (PIN `1234`) → check the V1/V2 meter serials, relay port
-   (empty = auto-detect), supply mode → **change the PIN**.
-3. Run a known-good unit before production use.
-
-The Arduino firmware (`firmware/dtect_controller`) is flashed from the Windows PC with the
-Arduino IDE, not from the Pi.
-
----
-
-## Updating (every change)
-
-**Windows** — if you changed anything in `frontend/`, rebuild first:
+## 3. Making an update (PC)
 
 ```powershell
-cd frontend; npm run build; cd ..
+cd frontend; npm run build; cd ..      # only if frontend/ changed
 git add -A
 git commit -m "describe the change"
-git push
+git push                               # keeps GitHub as the master copy
+deploy\windows\make_update.ps1 -OutDir E:\    # E: = the USB stick
 ```
 
-**Pi** (over SSH):
+The script refuses to run with uncommitted changes, and names the file with
+date and commit, e.g. `dtect-update-20261201-1814-73286f7.tar.gz`.
 
-```bash
-cd ~/DTECT
-git pull
-.venv/bin/pip install -r backend/requirements.txt -q   # only needed if requirements changed
-sudo systemctl restart dtect
-sudo systemctl restart dtect-kiosk                      # reloads the screen
-```
+## 4. Installing an update (Pi)
 
-> Recipes live in `recipes/` and are in Git. If recipes are edited **on the Pi**, commit and
-> push them from the Pi (`git add recipes && git commit -m "recipes" && git push`) before
-> the next `git pull`, otherwise the pull will refuse to overwrite them.
+1. Plug the USB stick into the Pi.
+2. App → Service → **Exit to terminal** → log in.
+3. `dtect update` → shows the installed and new version, backs up, installs, restarts.
+4. `dtect kiosk` → back to the app. Check the version with `dtect status`.
+
+If something is wrong: `dtect rollback`. The last 5 versions are kept in
+`/var/backups/dtect/`. An update that adds Python packages needs internet; without
+it, the update undoes itself and the old version keeps running.
 
 ## Backing up results
 
-Results are only on the Pi (`~/DTECT/data/results/`). Copy them to the PC:
-
-```powershell
-scp -r <user>@dtect-1.local:~/DTECT/data/results .\pi-results
+```bash
+sudo mount /dev/sda1 /mnt
+sudo cp -r ~/DTECT/data/results /mnt/results-$(date +%F)
+sudo umount /mnt
 ```
 
 ## Troubleshooting
 
 | Problem | Check |
 |---|---|
-| App not reachable | `sudo systemctl status dtect` · `journalctl -u dtect -f` |
-| Meters "open failed" | `/etc/udev/rules.d/99-unit-dmm.rules` exists → re-plug the meters |
-| Controller not found | user is in `dialout` (`groups`) → reboot once after setup |
-| Black screen / no kiosk | `journalctl -u dtect-kiosk -f` · `Ctrl+Alt+F2` for a console |
-| See USB devices | `.venv/bin/python tools/scan_usb.py` |
+| App not running | `dtect status` · `journalctl -u dtect -b` |
+| Kiosk screen black | `journalctl -u dtect-kiosk -b` |
+| Meters "open failed" | re-plug the meters (USB rule `/etc/udev/rules.d/99-unit-dmm.rules`) |
+| Controller not found | user in `dialout` (`groups`) → reboot once after setup |
+| No Exit to terminal button | `sudo bash ~/DTECT/deploy/pi/setup_pi.sh` (installs `dtect` + its sudo rule) |
+| Kiosk locked, no button | SD card on PC → `bootfs/cmdline.txt` → add ` systemd.unit=multi-user.target` to the end of the line → boot → `Alt+F2` → log in. `dtect kiosk-on` removes it again. |
+| See USB devices | `~/DTECT/.venv/bin/python ~/DTECT/tools/scan_usb.py` |

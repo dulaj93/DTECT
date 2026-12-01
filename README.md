@@ -32,15 +32,23 @@ The browser opens at http://localhost:8000.
 
 ### Raspberry Pi (kiosk)
 
+The production Pi holds no GitHub credentials: versions travel on a USB stick.
+
+```powershell
+deploy\windows\make_update.ps1 -OutDir E:\   # PC: update file from the last commit → USB stick
+```
+
 ```bash
-git clone <this repo> ~/DTECT && cd ~/DTECT
-sudo bash deploy/pi/setup_pi.sh      # packages, USB permissions, venv, dtect.service
+# Pi, first install (files unpacked from the update file to ~/DTECT)
+sudo bash deploy/pi/setup_pi.sh      # packages, USB permissions, venv, dtect.service, dtect command
 sudo bash deploy/pi/setup_kiosk.sh   # boots straight into the fullscreen app
-sudo reboot
+# Pi, later: app → Service → Exit to terminal → log in →
+dtect update                         # from the USB stick (backup + rollback: dtect rollback)
+dtect kiosk                          # back to the app
 ```
 
 Other PCs on the network can open `http://<pi-address>:8000` (handy for editing recipes).
-Full step-by-step (GitHub upload, SD card, updates, backups): [docs/raspberry-pi-setup.md](docs/raspberry-pi-setup.md).
+Full step-by-step (first install, updates, maintenance, backups): [docs/raspberry-pi-setup.md](docs/raspberry-pi-setup.md).
 
 ---
 

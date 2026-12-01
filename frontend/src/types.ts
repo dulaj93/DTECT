@@ -170,6 +170,7 @@ export interface Meta {
   wire_colors: Record<string, string>;
   supply_levels: number[];
   relay_groups: Record<string, number[]>;
+  kiosk_exit?: boolean;   // Raspberry Pi kiosk: Service → Exit to terminal
 }
 
 export interface Settings {

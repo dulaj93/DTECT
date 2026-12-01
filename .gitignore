@@ -19,3 +19,6 @@ data/
 .idea/
 Thumbs.db
 .DS_Store
+
+# USB update files (deploy/windows/make_update.ps1)
+releases/

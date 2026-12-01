@@ -103,7 +103,11 @@ echo "[4/4] Enabling boot-to-kiosk..."
 # Boot to the multi-user (console) target; the service grabs tty1 for the kiosk.
 systemctl set-default graphical.target >/dev/null 2>&1 || systemctl set-default multi-user.target
 systemctl daemon-reload
-# The kiosk owns tty1 now; the console login moves to tty2 (Ctrl+Alt+F2).
+# Undo the SD-card maintenance trick if it was used (it would stop the kiosk from booting).
+for CMDLINE in /boot/firmware/cmdline.txt /boot/cmdline.txt; do
+    [ -f "$CMDLINE" ] && sed -i 's/ *systemd\.unit=multi-user\.target//' "$CMDLINE"
+done
+# The kiosk owns tty1 now; for maintenance use the app's Service → Exit to terminal.
 systemctl disable getty@tty1.service >/dev/null 2>&1 || true
 systemctl stop getty@tty1.service >/dev/null 2>&1 || true
 systemctl enable dtect-kiosk.service
@@ -121,6 +125,7 @@ echo ""
 echo " Switch engine later, e.g. to the lighter WPE browser:"
 echo "   sudo KIOSK_BROWSER=cog bash deploy/pi/setup_kiosk.sh"
 echo ""
-echo " Exit the kiosk to a console:  Ctrl+Alt+F2  (then login)"
+echo " Exit the kiosk to a console:  app → Service (PIN) → Exit to terminal"
+echo "                               (or from a console: dtect terminal)"
 echo " Reboot to test:               sudo reboot"
 echo "============================================"

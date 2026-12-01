@@ -70,6 +70,9 @@ systemctl daemon-reload
 systemctl enable dtect
 systemctl restart dtect
 
+echo "      maintenance command: dtect (update, terminal, kiosk-on/off)"
+bash "$ROOT/deploy/pi/install_dtect_command.sh" "$ROOT" "$PI_USER"
+
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 echo ""
 echo "============================================"
@@ -78,6 +81,7 @@ echo ""
 echo " Status : sudo systemctl status dtect"
 echo " Logs   : journalctl -u dtect -f"
 echo " Kiosk  : sudo bash deploy/pi/setup_kiosk.sh"
+echo " Update : dtect update        Maintenance: dtect terminal / dtect kiosk-off"
 echo ""
 echo " Log out/in (or reboot) once so serial access (dialout) applies."
 echo "============================================"
