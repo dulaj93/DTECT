@@ -1,4 +1,6 @@
-# D-TECT on Raspberry Pi — setup and maintenance
+# D-TECT on Raspberry Pi — production kiosk setup and maintenance
+
+> Developing on the Pi with VS Code instead? See [raspberry-pi-dev.md](raspberry-pi-dev.md).
 
 **Production rule: the Pi never holds GitHub (or any personal) credentials.**
 Code lives in GitHub and is edited on the PC. The Pi receives new versions on a

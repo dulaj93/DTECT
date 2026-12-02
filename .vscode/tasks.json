@@ -1,0 +1,48 @@
+{
+  // Terminal → Run Task...
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "D-TECT: stop background service",
+      "detail": "Pi: frees port 8000 and the bench hardware for VS Code (no-op on Windows)",
+      "type": "shell",
+      "linux": { "command": "if systemctl is-active --quiet dtect; then sudo systemctl stop dtect && echo 'dtect service stopped'; else echo 'dtect service not running'; fi" },
+      "windows": { "command": "echo 'no background service on Windows'" },
+      "presentation": { "reveal": "silent", "close": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "D-TECT: start background service",
+      "detail": "Pi: run the app in the background again (as at boot)",
+      "type": "shell",
+      "linux": { "command": "sudo systemctl restart dtect && echo 'dtect service running: http://localhost:8000'" },
+      "windows": { "command": "echo 'no background service on Windows - use deploy\\windows\\start.ps1'" },
+      "problemMatcher": []
+    },
+    {
+      "label": "D-TECT: frontend dev server (hot reload)",
+      "detail": "UI on http://localhost:5173 - start the app (F5) too",
+      "type": "shell",
+      "command": "npm run dev -- --host",
+      "options": { "cwd": "${workspaceFolder}/frontend" },
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "D-TECT: build frontend into the app",
+      "detail": "Writes backend/dtect/web - commit it so the background service serves the new UI",
+      "type": "shell",
+      "command": "npm run build",
+      "options": { "cwd": "${workspaceFolder}/frontend" },
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "D-TECT: run tests",
+      "type": "shell",
+      "command": "${command:python.interpreterPath} -m pytest -q backend/tests",
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": []
+    }
+  ]
+}

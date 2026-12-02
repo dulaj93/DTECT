@@ -30,7 +30,19 @@ deploy\windows\start.ps1 -Simulate   # no hardware — simulator
 
 The browser opens at http://localhost:8000.
 
-### Raspberry Pi (kiosk)
+### Raspberry Pi (development, VS Code)
+
+Edit and run on the Pi itself, syncing through GitHub — see
+[docs/raspberry-pi-dev.md](docs/raspberry-pi-dev.md).
+
+```bash
+cd ~/DTECT && git pull
+sudo bash deploy/pi/setup_pi.sh      # Python environment, USB rules, background service
+sudo bash deploy/pi/setup_dev.sh     # kiosk off, VS Code, Node.js, frontend packages
+code ~/DTECT                         # F5: run on the bench or the simulator
+```
+
+### Raspberry Pi (production kiosk — optional)
 
 The production Pi holds no GitHub credentials: versions travel on a USB stick.
 

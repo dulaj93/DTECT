@@ -1,0 +1,29 @@
+{
+  // F5 in VS Code. Both run the app at http://localhost:8000 (the frontend dev server
+  // on :5173 proxies to it). On the Pi the background dtect service is stopped first,
+  // because only one program can own the relay controller and meters.
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "D-TECT: bench (real hardware)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "uvicorn",
+      "args": ["dtect.main:app", "--app-dir", "backend", "--host", "0.0.0.0", "--port", "8000"],
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "D-TECT: stop background service",
+      "justMyCode": true
+    },
+    {
+      "name": "D-TECT: simulator (no hardware)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "uvicorn",
+      "args": ["dtect.main:app", "--app-dir", "backend", "--host", "0.0.0.0", "--port", "8000"],
+      "cwd": "${workspaceFolder}",
+      "env": { "DTECT_SIMULATE": "1" },
+      "preLaunchTask": "D-TECT: stop background service",
+      "justMyCode": true
+    }
+  ]
+}
