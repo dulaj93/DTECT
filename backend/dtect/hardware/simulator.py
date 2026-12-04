@@ -57,7 +57,8 @@ class SimRelayBoard:
         self.world = world
         self.log = log_
         self.port = "SIMULATOR"
-        self.ident = "DTECT-CTRL v2 (simulated)"
+        self.ident = "DTECT-CTRL v3 (simulated)"
+        self.result_indicator: str | None = None
         self.watchdog_tripped = False
         self._connected = False
 
@@ -71,6 +72,7 @@ class SimRelayBoard:
 
     def connect(self, port: str = "", baud: int = 115200) -> bool:
         self._connected = True
+        self.result_indicator = None
         self.log.add("sys", "simulator connected")
         return True
 
@@ -106,6 +108,13 @@ class SimRelayBoard:
         self._cmd(f"SUPPLY {level or 'OFF'}", f"OK SUPPLY {level or 'OFF'}")
         self.world.supply = level
 
+    def set_result_indicator(self, verdict: str | None) -> None:
+        if verdict and (self.world.supply is not None or self.world.route is not None):
+            raise BoardError("ERR OUTPUTS_ACTIVE")
+        command = f"RESULT {verdict or 'NONE'}"
+        self._cmd(command, f"OK {command}")
+        self.result_indicator = verdict
+
     def phase_percent(self) -> Optional[float]:
         # The real detector dips LOW near zero crossings, so "in phase" is mostly, not always, HIGH.
         pct = random.randint(80, 100) if self.world.phase_ok else random.randint(0, 10)
@@ -115,7 +124,8 @@ class SimRelayBoard:
     def status(self) -> str:
         r = self.world.route
         route = "NONE" if r is None else (f"A {r.a1} {r.a2}" if r.kind == "A" else f"B {r.b}")
-        return self._cmd("STATUS", f"OK STATUS route={route} supply={self.world.supply or 'OFF'}")
+        return self._cmd("STATUS", f"OK STATUS route={route} supply={self.world.supply or 'OFF'}"
+                                  f" result={self.result_indicator or 'NONE'}")
 
 
 class SimMeter(MeterBase):

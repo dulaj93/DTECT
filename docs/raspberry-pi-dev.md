@@ -65,7 +65,7 @@ On the PC, `git pull` before you edit there, so both sides stay in step.
 ## 3. Good to know
 
 - `config/settings.json` and `data/` (results) are **not** in Git: each machine keeps its own.
-- Recipes (`recipes/`) **are** in Git: edit them on one machine at a time, then commit and push.
+- Bundled recipes in `recipes/` are imported as drafts when the database is created. Edits and approvals in the app live in the local SQLite database. See [account and database setup](production-workflow.md).
 - After `git pull` on the Pi, the background app keeps running the old code until
   `sudo systemctl restart dtect` (or a reboot).
 - The Pi now holds your GitHub sign-in. Before the bench goes into production, remove it

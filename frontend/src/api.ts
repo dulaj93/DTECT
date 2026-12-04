@@ -11,10 +11,9 @@ export class ApiError extends Error {
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const pin = useStore.getState().servicePin;
-  if (pin) headers["X-Service-Pin"] = pin;
   const res = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   if (!res.ok) {
+    if (res.status === 401 && url !== "/api/login") useStore.getState().setUser(null);
     let detail = res.statusText;
     try {
       const data = await res.json();

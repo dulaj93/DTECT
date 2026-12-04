@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { BenchStatus, Meta, RunSnapshot } from "./types";
+import type { BenchStatus, Meta, RunSnapshot, User } from "./types";
 
 export interface Toast {
   id: number;
@@ -12,9 +12,9 @@ interface AppState {
   run: RunSnapshot | null;
   bench: BenchStatus | null;
   meta: Meta | null;
-  servicePin: string;          // kept in memory only; cleared on reload
+  user: User | null;
   toasts: Toast[];
-  setPin: (pin: string) => void;
+  setUser: (user: User | null) => void;
   toast: (text: string, kind?: Toast["kind"]) => void;
   dismiss: (id: number) => void;
 }
@@ -26,9 +26,9 @@ export const useStore = create<AppState>((set) => ({
   run: null,
   bench: null,
   meta: null,
-  servicePin: "",
+  user: null,
   toasts: [],
-  setPin: (pin) => set({ servicePin: pin }),
+  setUser: (user) => set({ user, run: null, bench: null, connected: false }),
   toast: (text, kind = "info") => {
     const id = ++toastId;
     set((s) => ({ toasts: [...s.toasts, { id, text, kind }] }));
@@ -37,36 +37,40 @@ export const useStore = create<AppState>((set) => ({
   dismiss: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 }));
 
-/** Wire colours, supply levels, relay groups (plain fetch: api.ts imports this module). */
-function loadMeta() {
-  fetch("/api/meta")
-    .then((r) => (r.ok ? r.json() : null))
-    .then((meta: Meta | null) => { if (meta) useStore.setState({ meta }); })
-    .catch(() => { /* retried on the next WebSocket connect */ });
-}
-
-/** One WebSocket for live run + bench data; reconnects forever. */
+/** Open live data only while signed in at the bench. */
 export function startLiveConnection() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
+  let ws: WebSocket | undefined;
+  let timeout: ReturnType<typeof setTimeout>;
+  let closed = false;
   let retry = 500;
   const open = () => {
-    const ws = new WebSocket(`${proto}://${location.host}/ws`);
+    if (closed) return;
+    ws = new WebSocket(`${proto}://${location.host}/ws`);
     ws.onopen = () => {
       retry = 500;
       useStore.setState({ connected: true });
-      // The browser can open before the server is up, so (re)load meta once connected.
-      if (!useStore.getState().meta) loadMeta();
     };
     ws.onmessage = (ev) => {
+      if (closed) return;
       const msg = JSON.parse(ev.data);
       if (msg.type === "run") useStore.setState({ run: msg.data });
       else if (msg.type === "bench") useStore.setState({ bench: msg.data });
     };
     ws.onclose = () => {
+      if (closed) return;
       useStore.setState({ connected: false });
-      setTimeout(open, retry);
+      fetch("/api/session").then((r) => r.json()).then((user) => {
+        if (!closed && !user) useStore.getState().setUser(null);
+      }).catch(() => {});
+      timeout = setTimeout(open, retry);
       retry = Math.min(retry * 2, 5000);
     };
   };
   open();
+  return () => {
+    closed = true;
+    clearTimeout(timeout);
+    ws?.close();
+  };
 }

@@ -13,11 +13,14 @@ then the phase input for main windings.
 """
 from __future__ import annotations
 
+import copy
 import logging
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Callable, List, Optional
+from uuid import uuid4
 
 from dtect.domain.recipe import Recipe
 from dtect.domain.routing import Route
@@ -25,7 +28,8 @@ from dtect.domain.rules import check_ordering, compute_ratio, evaluate
 from dtect.domain.sequence import build_steps, validate_recipe
 from dtect.hardware.bench import Bench
 from dtect.hardware.meters import MeterBase, StableReading
-from dtect.storage import recipes as recipe_store
+from dtect.hardware.relay_board import BoardError
+from dtect.storage import workflow
 from dtect.storage import results as result_store
 
 log = logging.getLogger(__name__)
@@ -44,6 +48,10 @@ class TestRunner:
         self.bench = bench
         self._lock = threading.RLock()
         self._abort = threading.Event()
+        self._hardware_lock = threading.Lock()
+        self._closing = False
+        self.revision: int | None = None
+        self._scan_ids: set[str] = set()
         self._thread: Optional[threading.Thread] = None
         self._listeners: List[Callable[[dict], None]] = []
         self._recipe: Optional[Recipe] = None
@@ -66,6 +74,10 @@ class TestRunner:
     # ── state ───────────────────────────────────────────────────────────
     def _reset_session(self) -> None:
         self.operator = ""
+        self.order_ref: str | None = None
+        self.order_id: str | None = None
+        self.scan_permit: str | None = None
+        self._scan_ids.clear()
         self.session = {"tested": 0, "passed": 0, "failed": 0}
 
     def _reset_unit(self) -> None:
@@ -87,14 +99,16 @@ class TestRunner:
             return {
                 "state": self.state,
                 "recipe": None if r is None else {
-                    "transformer_id": r.transformer_id, "name": r.name,
+                    "transformer_id": r.transformer_id, "name": r.name, "revision": self.revision,
                     "supply_level": r.test.supply_level,
                     "energize_winding": r.auto_matrix.energize_winding,
                     "excitation_nominal": r.excitation_nominal(),
                 },
                 "supply_mode": st.supply.mode,
                 "operator": self.operator, "serial": self.serial,
-                "steps": self.steps, "current": self.current,
+                "order_ref": self.order_ref, "order_id": self.order_id,
+                "scan_permit": self.scan_permit, "simulated": self.bench.simulated,
+                "steps": copy.deepcopy(self.steps), "current": self.current,
                 "verdict": self.verdict, "message": self.message, "notes": self.notes,
                 "started_at": self.started_at, "finished_at": self.finished_at,
                 "applied_voltage": self.applied_voltage, "result_id": self.result_id,
@@ -102,37 +116,171 @@ class TestRunner:
             }
 
     # ── commands ────────────────────────────────────────────────────────
-    def prepare(self, transformer_id: str, operator: str, serial: str) -> dict:
+    @property
+    def recipe(self) -> Recipe | None:
+        return self._recipe
+
+    @staticmethod
+    def visible(snapshot: dict, operator: str) -> dict:
+        if snapshot["operator"] in ("", operator):
+            return snapshot
+        busy = snapshot["state"] in ("confirm", "running") or bool(snapshot["scan_permit"])
+        return {**snapshot, "state": "running" if busy else "idle", "recipe": None,
+                "operator": "", "serial": "", "steps": [], "current": -1,
+                "order_ref": None, "order_id": None, "scan_permit": None,
+                "verdict": None, "message": "Station in use" if busy else "", "notes": [],
+                "started_at": None, "finished_at": None, "applied_voltage": None,
+                "result_id": None, "session": {"tested": 0, "passed": 0, "failed": 0}}
+
+    def snapshot_for(self, operator: str) -> dict:
+        return self.visible(self.snapshot(), operator)
+
+    @contextmanager
+    def control(self, operator: str, *, new_session: bool = False):
         with self._lock:
-            if self.state == "running":
-                raise RunError("A test is already running")
-            if not serial.strip():
-                raise RunError("Enter the serial number of the unit")
-            recipe = recipe_store.load_recipe(transformer_id)
-            problems = [i.message for i in validate_recipe(recipe) if i.level == "error"]
-            if problems:
-                raise RunError("This transformer recipe has errors: " + "; ".join(problems[:3]))
-            if self._recipe is None or self._recipe.transformer_id != transformer_id \
-                    or operator != self.operator:
-                self._reset_session()
-            self._recipe = recipe
-            self.operator = operator.strip()
-            self._reset_unit()
-            self.serial = serial.strip()
-            phase = self.bench.settings.run.phase_check
-            self.steps = [{**s.model_dump(), "status": "pending"}
-                          for s in build_steps(recipe, phase_enabled=phase)]
-            self.bench.use_recipe(recipe)
-            self.state = "confirm"
+            if self.operator not in ("", operator):
+                if not new_session or self.state in ("confirm", "running") or self.scan_permit:
+                    raise RunError("The station is in use by another operator")
+            yield
+
+    @contextmanager
+    def station_idle(self):
+        with self._lock:
+            if self._closing:
+                raise RunError("The station is shutting down")
+            if self.state in ("confirm", "running") or self.scan_permit:
+                raise RunError("Finish or cancel the production run first")
+            yield
+
+    @contextmanager
+    def shutdown(self):
+        with self.station_idle():
+            self._closing = True
+            try:
+                yield
+            except Exception:
+                self._closing = False
+                raise
+
+    @staticmethod
+    def _approved_recipe(transformer_id: str, revision: int) -> Recipe:
+        row = workflow.design(transformer_id, revision=revision, approved=True)
+        if row is None:
+            raise RunError("Select a currently approved design revision")
+        recipe = Recipe.model_validate_json(row["payload"])
+        problems = [issue.message for issue in validate_recipe(recipe) if issue.level == "error"]
+        if problems:
+            raise RunError("This transformer design has errors: " + ", ".join(problems[:3]))
+        return recipe
+
+    def open_order(self, transformer_id: str, revision: int, operator: str, order_ref: str) -> dict:
+        if self._closing or self.state in ("confirm", "running"):
+            raise RunError("The station is busy")
+        order_ref = result_store.order_reference(order_ref)
+        recipe = self._approved_recipe(transformer_id, revision)
+        if self.order_ref is not None:
+            self._show_result_indicator(None)
+        self._reset_session()
+        self._reset_unit()
+        self._recipe, self.revision, self.operator = recipe, revision, operator
+        self.order_ref, self.order_id = order_ref, str(uuid4())
+        self.state = "idle"
         self._notify()
         return self.snapshot()
+
+    def _check_order(self, order_id: str) -> None:
+        if self.order_id != order_id or self._recipe is None:
+            raise RunError("Open the order again before scanning")
+        if self._closing or self.state not in ("idle", "done"):
+            raise RunError("Wait for the current test to finish")
+
+    def arm_scan(self, order_id: str) -> dict:
+        self._check_order(order_id)
+        self._approved_recipe(self._recipe.transformer_id, self.revision)
+        self._check_ready()
+        self.scan_permit = str(uuid4())
+        self._notify()
+        return self.snapshot()
+
+    def scan_unit(self, order_id: str, serial: str, scan_id: str, permit: str | None, retry: bool) -> dict:
+        if self.order_id == order_id and scan_id in self._scan_ids:
+            return self.snapshot()
+        self._check_order(order_id)
+        if not self.bench.simulated and (not self.scan_permit or self.scan_permit != permit):
+            raise RunError("Confirm the bench setup before scanning the unit")
+        if retry and (self.state != "done" or serial.strip() != self.serial):
+            raise RunError("Choose the completed serial number to retest")
+        if self.state == "done" and not self.result_id and not retry:
+            raise RunError("The last result could not be saved. Use Retest for that serial.")
+        self.scan_permit = None
+        try:
+            return self.prepare(self._recipe.transformer_id, self.operator, serial, self.revision,
+                                scan_id=scan_id, retry=retry, start_on_scan=True)
+        except Exception:
+            self._scan_ids.discard(scan_id)
+            if self.state == "confirm":
+                self.state = "idle"
+            self._notify()
+            raise
+
+    def prepare(self, transformer_id: str, operator: str, serial: str, revision: int,
+                *, scan_id: str | None = None, retry: bool = False, start_on_scan: bool = False,
+                order_ref: str | None = None) -> dict:
+        with self._lock:
+            if self._closing:
+                raise RunError("The station is shutting down")
+            order_ref = result_store.order_reference(order_ref) if order_ref is not None else self.order_ref
+            if order_ref is None:
+                raise RunError("Open an order before starting a test")
+            if scan_id and operator == self.operator and order_ref == self.order_ref and scan_id in self._scan_ids:
+                return self.snapshot()
+            if self.state in ("confirm", "running"):
+                raise RunError("A test is already pending or running")
+            serial = serial.strip()
+            if not serial or any(not ch.isprintable() for ch in serial):
+                raise RunError("Enter a valid serial number")
+            same_session = self._recipe and self._recipe.transformer_id == transformer_id \
+                and self.revision == revision and self.operator == operator and self.order_ref == order_ref
+            if same_session and serial == self.serial and not retry and self.result_id:
+                raise RunError("Use Retest to test this serial again")
+            recipe = self._approved_recipe(transformer_id, revision)
+            if self.bench.simulated or start_on_scan:
+                self._check_ready()
+            if not same_session:
+                self._reset_session()
+            self._recipe, self.revision, self.operator = recipe, revision, operator
+            self.order_ref = order_ref
+            self._reset_unit()
+            self.serial = serial
+            self.steps = [{**step.model_dump(), "status": "pending"} for step in
+                          build_steps(recipe, phase_enabled=self.bench.settings.run.phase_check)]
+            self.bench.use_recipe(recipe)
+            if scan_id:
+                self._scan_ids.add(scan_id)
+            self.state = "confirm"
+            if start_on_scan or (self.bench.simulated and scan_id):
+                return self.confirm()
+        self._notify()
+        return self.snapshot()
+
+    def _check_ready(self) -> None:
+        if not self.bench.board or not self.bench.board.connected:
+            raise RunError("The relay controller is not connected")
+        if self.bench.shutdown_failed:
+            raise RunError("Shutdown commands were not confirmed. Check the station and press STOP before starting.")
+        if self.bench.route_now is not None or self.bench.supply_now is not None:
+            raise RunError("Turn off the manual outputs before starting a production test")
 
     def confirm(self) -> dict:
         with self._lock:
             if self.state != "confirm":
                 raise RunError("Nothing is waiting to start")
-            if not self.bench.board or not self.bench.board.connected:
-                raise RunError("The relay controller is not connected")
+            self._check_ready()
+            if workflow.design(self._recipe.transformer_id, revision=self.revision, approved=True) is None:
+                self.state = "idle"
+                self._notify()
+                raise RunError("The approval changed. Select the current design revision.")
+            self.bench.set_result_indicator(None)
             self._abort.clear()
             self.state = "running"
             self.started_at = datetime.now().isoformat(timespec="seconds")
@@ -145,37 +293,46 @@ class TestRunner:
         with self._lock:
             if self.state == "running":
                 raise RunError("Use STOP to stop a running test")
+            self.scan_permit = None
             self.state = "idle" if self.state == "confirm" else self.state
         self._notify()
         return self.snapshot()
 
-    def stop(self, emergency: bool = False) -> dict:
-        self._abort.set()
-        self.bench.safe_off()
+    def stop(self, emergency: bool = False, *, disclose: bool = True) -> dict:
         with self._lock:
+            self._abort.set()
+            self.scan_permit = None
             if self.state == "confirm":
                 self.state = "idle"
             if emergency:
-                self.message = "Emergency stop — all relays opened, supply off"
-        if self._thread and self._thread.is_alive() and threading.current_thread() is not self._thread:
-            self._thread.join(timeout=5.0)
+                self.message = "Emergency stop requested"
+            worker = self._thread
+            with self._hardware_lock:
+                outputs_off = self.bench.safe_off()
+        if worker and worker.is_alive() and threading.current_thread() is not worker:
+            worker.join(timeout=5.0)
         self._notify()
-        return self.snapshot()
+        if emergency and not outputs_off:
+            raise RunError("Shutdown commands were not confirmed. Check the station locally.")
+        return self.snapshot() if disclose else {"ok": True}
 
-    def next_unit(self, serial: str) -> dict:
-        if self._recipe is None:
-            raise RunError("Choose a transformer first")
-        return self.prepare(self._recipe.transformer_id, self.operator, serial)
+    def next_unit(self, serial: str, scan_id: str | None = None) -> dict:
+        if scan_id and scan_id in self._scan_ids:
+            return self.snapshot()
+        if self.state != "done" or not self.result_id:
+            raise RunError("Wait for the current result to be saved")
+        return self.prepare(self._recipe.transformer_id, self.operator, serial, self.revision, scan_id=scan_id)
 
     def retry(self) -> dict:
-        if self._recipe is None or not self.serial:
-            raise RunError("Nothing to retry")
-        return self.prepare(self._recipe.transformer_id, self.operator, self.serial)
+        if self.state != "done" or not self.serial:
+            raise RunError("There is no completed test to retry")
+        return self.prepare(self._recipe.transformer_id, self.operator, self.serial, self.revision, retry=True)
 
     def finish(self) -> dict:
         with self._lock:
             if self.state == "running":
                 raise RunError("Stop the test first")
+            self._show_result_indicator(None)
             self._recipe = None
             self._reset_session()
             self._reset_unit()
@@ -183,10 +340,24 @@ class TestRunner:
         self._notify()
         return self.snapshot()
 
+    def _show_result_indicator(self, verdict: str | None) -> bool:
+        try:
+            self.bench.set_result_indicator(verdict)
+        except BoardError as exc:
+            log.warning("Could not update result indicator: %s", exc)
+            return False
+        return True
+
     # ── the test itself (worker thread) ─────────────────────────────────
     def _sleep(self, seconds: float) -> None:
         if self._abort.wait(seconds):
             raise _Abort()
+
+    def _switch_output(self, action, value) -> None:
+        with self._hardware_lock:
+            if self._abort.is_set():
+                raise _Abort()
+            action(value)
 
     def _run(self) -> None:
         recipe = self._recipe
@@ -199,7 +370,7 @@ class TestRunner:
             # 1. input supply + V1 check
             self._set_message(f"Switching input to {level} V…" if st.supply.mode == "auto"
                               else f"Checking input voltage ({level} V)…")
-            self.bench.set_supply(level)
+            self._switch_output(self.bench.set_supply, level)
             self._sleep(st.run.supply_settle_s if st.supply.mode == "auto" else 0.5)
             self._check_input(v1, level)
 
@@ -229,7 +400,7 @@ class TestRunner:
                     if n > 1:
                         self.bench.open_all()          # re-make the contacts for an independent check
                         self._sleep(0.3)
-                    self.bench.route(route)
+                    self._switch_output(self.bench.route, route)
                     self._sleep(st.run.settle_s)
                     a = self._measure(step, v1, v2, exc_nominal)
                     attempts.append(a)
@@ -259,6 +430,7 @@ class TestRunner:
                                 checks=f"{passes}✓ {fails}✗")
                 self._notify()
             self.bench.open_all()
+            self._sleep(0)
 
             # 3. verdict
             critical_fail = any(not s["passed"] for s in self.steps if s["critical"])
@@ -277,9 +449,22 @@ class TestRunner:
         finally:
             if applied_readings:
                 self.applied_voltage = round(sum(applied_readings) / len(applied_readings), 2)
-            self.bench.safe_off()
-            if self.verdict in ("PASS", "FAIL"):
+            with self._hardware_lock:
+                outputs_off = self.bench.safe_off()
+            with self._lock:
+                if not outputs_off:
+                    self._finish("ERROR", "Shutdown commands were not confirmed. Check the station locally.")
+                elif self._abort.is_set() and self.verdict in ("PASS", "FAIL"):
+                    self._finish("ABORTED", "Test stopped by operator")
                 self._save()
+                if self.result_id is None:
+                    self.verdict, self.message = "ERROR", "Test result could not be saved"
+                if self.verdict in ("PASS", "FAIL"):
+                    self.session["tested"] += 1
+                    self.session["passed" if self.verdict == "PASS" else "failed"] += 1
+                    if not self._show_result_indicator(self.verdict):
+                        self.notes.append("The controller did not confirm the result indicator.")
+                self.state = "done"
             self._notify()
 
     # step fields copied from the chosen check
@@ -374,17 +559,14 @@ class TestRunner:
             self.verdict, self.message = verdict, message
             self.notes = notes or []
             self.finished_at = datetime.now().isoformat(timespec="seconds")
-            self.state = "done"
-            if verdict in ("PASS", "FAIL"):
-                self.session["tested"] += 1
-                self.session["passed" if verdict == "PASS" else "failed"] += 1
 
     def _save(self) -> None:
         r = self._recipe
         result = {
             "station": self.bench.settings.station_name,
             "transformer_id": r.transformer_id, "transformer_name": r.name,
-            "serial": self.serial, "operator": self.operator,
+            "serial": self.serial, "operator": self.operator, "revision": self.revision,
+            "order_ref": self.order_ref,
             "started_at": self.started_at, "finished_at": self.finished_at,
             "verdict": self.verdict, "message": self.message, "notes": self.notes,
             "supply_level": r.test.supply_level, "applied_voltage": self.applied_voltage,
@@ -392,6 +574,7 @@ class TestRunner:
             "passed_steps": sum(1 for s in self.steps if s.get("passed")),
             "total_steps": len(self.steps),
             "simulated": self.bench.simulated,
+            "measurement_settings": self.bench.settings.run.model_dump(),
             "steps": [{**s, "phase": {True: "IN", False: "OUT", None: ""}[s.get("phase")]}
                       for s in self.steps],
             "recipe": r.to_json(),

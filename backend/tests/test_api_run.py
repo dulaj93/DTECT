@@ -1,17 +1,26 @@
 """End-to-end through the HTTP API with the hardware simulator."""
+import subprocess
 import time
+from ipaddress import ip_network
+from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
+from dtect import config
 from dtect.domain.sequence import auto_assign_relays, generate_rules
 from dtect.main import app
+from dtect.storage import results, workflow
 from tests.test_sequence import make_recipe
 
 
 @pytest.fixture(scope="module")
 def client():
-    with TestClient(app) as c:
+    with TestClient(app, client=("127.0.0.1", 50000)) as c:
+        for account, role in (("admin", "admin"), ("engineer", "engineer"), ("quality", "quality"), ("op", "operator")):
+            workflow.set_account("test", account, role, "testing-only-123")
+        sign_in(c, "admin")
         # wait for the simulated controller to "connect"
         for _ in range(50):
             if c.get("/api/bench").json()["board"]["connected"]:
@@ -20,14 +29,38 @@ def client():
         yield c
 
 
+def sign_in(client, account):
+    response = client.post("/api/login", json={"id": account, "password": "testing-only-123"})
+    assert response.status_code == 200, response.text
+
+
 def save_test_recipe(client, **changes):
     r = auto_assign_relays(make_recipe())
     r.ratio_rules = generate_rules(r)
     data = r.to_json()
     data.update(changes)
-    resp = client.put(f"/api/recipes/{r.transformer_id}", json=data)
+    old = workflow.design(r.transformer_id)
+    query = f"?base={old['revision']}" if old else ""
+    resp = client.put(f"/api/recipes/{r.transformer_id}{query}", json=data)
     assert resp.status_code == 200, resp.text
-    return resp.json()
+    body = resp.json()
+    endpoint = f"/api/recipes/{r.transformer_id}/{body['revision']}/review"
+    assert client.post(endpoint, json={"action": "submit"}).status_code == 200
+    sign_in(client, "quality")
+    approved = client.post(endpoint, json={"action": "approve"})
+    assert approved.status_code == 200, approved.text
+    sign_in(client, "admin")
+    return body
+
+
+def prepare(client, serial):
+    row = workflow.design("test_230", approved=True)
+    response = client.post("/api/run/prepare", json={"transformer_id": "test_230", "serial": serial,
+                                                     "order_ref": "API-ORDER", "revision": row["revision"],
+                                                     "operator": "spoofed"})
+    assert response.status_code == 200, response.text
+    assert response.json()["operator"] == "admin"
+    return response.json()
 
 
 def wait_done(client, timeout=30):
@@ -56,12 +89,12 @@ def test_recipe_round_trip_and_check(client):
 
 def test_full_simulated_run_passes_and_saves(client):
     save_test_recipe(client)
-    s = client.post("/api/run/prepare", json={"transformer_id": "test_230", "operator": "Dulaj",
-                                             "serial": "SN-001"}).json()
+    s = prepare(client, "SN-001")
     assert s["state"] == "confirm" and len(s["steps"]) == 5
     client.post("/api/run/confirm")
     done = wait_done(client)
     assert done["verdict"] == "PASS", done["message"]
+    assert client.app.state.bench.board.result_indicator == "PASS"
     assert all(st["status"] == "pass" for st in done["steps"])
     # every PASS is confirmed by two independent checks
     assert all(st["checks"] == "2✓ 0✗" and len(st["attempts"]) == 2 for st in done["steps"])
@@ -70,6 +103,7 @@ def test_full_simulated_run_passes_and_saves(client):
     day, stem = rid.split("/")
     result = client.get(f"/api/results/{day}/{stem}").json()
     assert result["serial"] == "SN-001" and result["verdict"] == "PASS"
+    assert result["operator"] == "admin" and result["revision"] == done["recipe"]["revision"]
     assert "S1 full winding" in client.get(f"/api/results/{day}/{stem}/csv").text
     assert client.get("/api/results").json()[0]["serial"] == "SN-001"
     # relays are open and supply is off afterwards
@@ -81,15 +115,15 @@ def test_wrong_winding_voltage_fails(client):
     rec = client.get("/api/recipes/test_230").json()
     # The recipe says S2 is 30 V, the (simulated) transformer actually gives 24 V
     rec["ratio_rules"][3]["measurement_segment"]["nominal_voltage"] = 30
-    client.put("/api/recipes/test_230", json=rec)
+    save_test_recipe(client, ratio_rules=rec["ratio_rules"])
     real = auto_assign_relays(make_recipe())
     client.app.state.bench.world.set_recipe(real)   # what is physically connected
-    client.post("/api/run/prepare", json={"transformer_id": "test_230", "operator": "Dulaj",
-                                         "serial": "SN-002"})
+    prepare(client, "SN-002")
     client.app.state.bench.world.set_recipe(real)
     client.post("/api/run/confirm")
     done = wait_done(client)
     assert done["verdict"] == "FAIL"
+    assert client.app.state.bench.board.result_indicator == "FAIL"
     assert [s["status"] for s in done["steps"]] == ["pass", "pass", "pass", "fail", "pass"]
     # a FAIL is only concluded after three failing checks
     bad = done["steps"][3]
@@ -99,40 +133,141 @@ def test_wrong_winding_voltage_fails(client):
 
 def test_stop_aborts_and_opens_relays(client):
     save_test_recipe(client)
-    client.post("/api/run/prepare", json={"transformer_id": "test_230", "serial": "SN-003"})
+    prepare(client, "SN-003")
     client.post("/api/run/confirm")
     time.sleep(0.3)
-    s = client.post("/api/run/estop").json()
+    assert client.post("/api/run/estop").json() == {"ok": True}
+    s = client.get("/api/run").json()
     assert s["state"] == "done" and s["verdict"] == "ABORTED"
     assert client.get("/api/bench").json()["route"] is None
 
 
-def test_manual_relay_control_needs_pin(client):
-    r = client.post("/api/bench/route", json={"kind": "A", "a1": 1, "a2": 17})
-    assert r.status_code == 403
-    r = client.post("/api/bench/route", json={"kind": "A", "a1": 1, "a2": 17},
-                    headers={"X-Service-Pin": "1234"})
-    assert r.status_code == 200 and r.json()["route"]["relays"] == [1, 17, 33, 34]
-    bad = client.post("/api/bench/route", json={"kind": "A", "a1": 17, "a2": 18},
-                      headers={"X-Service-Pin": "1234"})
-    assert bad.status_code == 400
+def test_manual_relay_control_needs_maintenance_role(client):
+    sign_in(client, "op")
+    route = {"kind": "A", "a1": 1, "a2": 17}
+    assert client.post("/api/bench/route", json=route).status_code == 403
+    sign_in(client, "admin")
+    response = client.post("/api/bench/route", json=route)
+    assert response.status_code == 200, response.text
+    assert response.json()["route"]["relays"] == [1, 17, 33, 34]
+    assert client.post("/api/bench/route", json={**route, "a1": 17}).status_code == 400
     client.post("/api/bench/open")
 
 
-def test_settings_hide_pin_and_require_it(client):
-    s = client.get("/api/settings").json()
-    assert s["service_pin"] == ""
-    assert client.put("/api/settings", json=s).status_code == 403
-    assert client.post("/api/service/unlock", json={"pin": "1234"}).status_code == 200
+def test_settings_require_a_maintenance_account(client):
+    sign_in(client, "op")
+    assert client.get("/api/settings").status_code == 403
+    assert client.put("/api/settings", json={}).status_code == 403
+    sign_in(client, "admin")
+    assert "service_pin" not in client.get("/api/settings").json()
 
 
-def test_exit_to_terminal_needs_pin_and_the_pi_command(client, monkeypatch):
+def test_results_are_readable_by_every_signed_in_role(client):
+    workflow.set_account("test", "results-supervisor", "supervisor", "testing-only-123")
+    workflow.set_account("test", "results-maintenance", "maintenance", "testing-only-123")
+    result_id = results.save_result({"transformer_id": "test_230", "serial": "RESULTS-LEGACY",
+                                     "started_at": "2024-11-07T08:00:00", "steps": []})
+    day = result_id.split("/")[0]
+    paths = ["/api/results/days", f"/api/results?day={day}", f"/api/results/{day}/summary.csv",
+             f"/api/results/{result_id}", f"/api/results/{result_id}/csv"]
+    client.post("/api/logout")
+    for path in paths:
+        assert client.get(path).status_code == 401
+    for account in ("op", "results-supervisor", "engineer", "quality", "results-maintenance", "admin"):
+        sign_in(client, account)
+        days, records, summary, detail, csv = (client.get(path) for path in paths)
+        assert day in days.json()
+        assert records.json()[0]["result_id"] == result_id
+        assert detail.json()["serial"] == "RESULTS-LEGACY"
+        assert "RESULTS-LEGACY" in summary.text and "RESULTS-LEGACY" in csv.text
+
+
+def test_supervisors_manage_operator_temporary_passwords(client):
+    sign_in(client, "admin")
+    account_url = "/api/accounts/shift-supervisor"
+    supervisor = {"role": "supervisor", "password": "2846"}
+    assert client.put(account_url, json={**supervisor, "password": "123"}).status_code == 400
+    assert client.put(account_url, json=supervisor).status_code == 200
+
+    def login(account, password):
+        return client.post("/api/login", json={"id": account, "password": password})
+
+    def change(current, new):
+        return client.post("/api/password", json={"current_password": current, "new_password": new})
+
+    assert login("shift-supervisor", "2846").json()["password_change_required"]
+    assert client.get("/api/session").json()["password_change_required"]
+    assert client.get("/api/accounts").status_code == 403
+    assert change("incorrect", "7154").status_code == 400
+    assert change("2846", "2846").status_code == 400
+    assert change("2846", "12").status_code == 400
+    assert change("2846", "7154").json()["password_change_required"] is False
+    assert {account["role"] for account in client.get("/api/accounts").json()} == {"operator"}
+    assert client.get("/api/audit").status_code == 403
+
+    new_operator = "/api/accounts/new-shift-operator"
+    temporary = {"role": "operator", "password": "4927"}
+    assert client.put("/api/accounts/admin", json=temporary).status_code == 403
+    assert client.put(new_operator, json={**temporary, "role": "supervisor"}).status_code == 403
+    assert client.put(new_operator, json=temporary).status_code == 200
+    assert client.put(new_operator, json={**temporary, "active": False}).status_code == 403
+
+    assert login("new-shift-operator", "4927").json()["password_change_required"]
+    assert client.get("/api/run").status_code == 403
+    duplicate = workflow.login("new-shift-operator", "4927")
+    assert duplicate
+    assert change("4927", "3018").status_code == 200
+    assert not workflow.identity(duplicate)
+    assert client.get("/api/run").status_code == 200
+    assert login("new-shift-operator", "4927").status_code == 401
+    assert login("new-shift-operator", "3018").json()["password_change_required"] is False
+    previous_session = client.cookies.get(workflow.COOKIE)
+
+    assert login("shift-supervisor", "7154").status_code == 200
+    assert client.put(new_operator, json={**temporary, "password": "8192"}).status_code == 200
+    assert workflow.identity(previous_session) is None
+    assert login("new-shift-operator", "3018").status_code == 401
+    assert login("new-shift-operator", "8192").json()["password_change_required"]
+    assert change("8192", "67193").status_code == 200
+    assert change("67193", "6834").status_code == 200
+    assert login("new-shift-operator", "6834").json()["password_change_required"] is False
+    sign_in(client, "admin")
+
+
+def test_exit_to_terminal_needs_maintenance_and_the_pi_command(client, monkeypatch):
     from dtect.api import settings as settings_api
+    sign_in(client, "op")
     assert client.post("/api/service/terminal").status_code == 403
+    sign_in(client, "admin")
     monkeypatch.setattr(settings_api, "DTECT_COMMAND", "/nonexistent/dtect")
     assert client.get("/api/meta").json()["kiosk_exit"] is False
-    r = client.post("/api/service/terminal", headers={"X-Service-Pin": "1234"})
+    r = client.post("/api/service/terminal")
     assert r.status_code == 400 and "Raspberry Pi" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("managed", [False, True])
+def test_exit_to_terminal_shuts_down_backend(client, monkeypatch, managed):
+    from dtect.api import settings as settings_api
+
+    monkeypatch.setattr(client.app.state.runner, "_closing", False)
+    shutdown = Mock()
+    terminal = Mock()
+    terminal.wait.side_effect = subprocess.TimeoutExpired("dtect terminal", 0.5)
+    launch_terminal = Mock(return_value=terminal)
+    monkeypatch.setattr(settings_api, "kiosk_exit_available", lambda: True)
+    monkeypatch.setattr(settings_api, "_running_as_pi_service", lambda: managed)
+    monkeypatch.setattr(settings_api, "_shut_down", shutdown)
+    monkeypatch.setattr(settings_api.subprocess, "Popen", launch_terminal)
+
+    response = client.post("/api/service/terminal")
+
+    assert response.json() == {"ok": True}
+    if managed:
+        assert launch_terminal.call_args.args[0] == ["sudo", "-n", settings_api.DTECT_COMMAND, "terminal"]
+        shutdown.assert_called_once_with(terminal)
+    else:
+        launch_terminal.assert_not_called()
+        shutdown.assert_called_once_with()
 
 
 def _scripted_run(client, monkeypatch, outcomes):
@@ -149,7 +284,7 @@ def _scripted_run(client, monkeypatch, outcomes):
         return a
 
     monkeypatch.setattr(type(runner), "_measure", fake)
-    client.post("/api/run/prepare", json={"transformer_id": "test_230", "serial": "SN-SCRIPT"})
+    prepare(client, "SN-SCRIPT")
     client.post("/api/run/confirm")
     return wait_done(client)
 
@@ -169,3 +304,158 @@ def test_fail_needs_three_failing_checks(client, monkeypatch):
     s = done["steps"][0]
     assert s["status"] == "fail" and s["checks"] == "1✓ 3✗" and len(s["attempts"]) == 4
     assert done["verdict"] == "FAIL"
+
+
+def test_operator_sees_only_released_revisions_and_starts_scanned_unit(client):
+    approved = save_test_recipe(client)
+    revision = approved["revision"]
+    draft = client.put(f"/api/recipes/test_230?base={revision}", json=approved["recipe"]).json()
+    review = f"/api/recipes/test_230/{draft['revision']}/review"
+    assert client.post(review, json={"action": "submit"}).status_code == 200
+    assert client.post(review, json={"action": "approve"}).status_code == 400
+    sign_in(client, "op")
+    available = client.get("/api/recipes").json()
+    assert [(r["transformer_id"], r["revision"]) for r in available] == [("test_230", revision)]
+    assert client.get(f"/api/recipes/test_230?revision={draft['revision']}").status_code == 404
+    assert client.get("/api/results").status_code == 200
+    body = {"transformer_id": "test_230", "serial": "BAR-001", "scan_id": str(uuid4()), "order_ref": "RELEASED-ORDER"}
+    assert client.post("/api/run/prepare", json={**body, "revision": draft["revision"]}).status_code == 400
+    started = client.post("/api/run/prepare", json={**body, "revision": revision}).json()
+    assert started["state"] == "running" and started["operator"] == "op"
+    repeated = client.post("/api/run/prepare", json={**body, "revision": revision}).json()
+    assert repeated["started_at"] == started["started_at"]
+    done = wait_done(client)
+    assert done["result_id"] and done["verdict"] == "PASS"
+    assert client.post("/api/run/next", json={"serial": "BAR-001"}).status_code == 400
+    client.post("/api/run/finish")
+    sign_in(client, "quality")
+    assert client.post(review, json={"action": "approve"}).status_code == 200
+    result = client.get(f"/api/results/{done['result_id']}").json()
+    assert result["revision"] == revision and result["operator"] == "op"
+    sign_in(client, "admin")
+
+
+def test_order_history_and_one_shot_barcode_start(client, monkeypatch):
+    approved = save_test_recipe(client)
+    revision = approved["revision"]
+    order = "PO-120/7 & A"
+    previous = {"transformer_id": "test_230", "serial": "BAR-PREV", "operator": "previous-op",
+                "started_at": "2024-12-31T08:00:00", "steps": [], "order_ref": order, "verdict": "PASS"}
+    prior_result = results.save_result(previous)
+    other_result = results.save_result({**previous, "order_ref": "PO-120/70"})
+    legacy_result = results.save_result({**previous, "order_ref": None})
+
+    sign_in(client, "op")
+    assert client.get("/api/results", params={"order_ref": order}).json()[0]["result_id"] == prior_result
+    assert client.get(f"/api/results/{legacy_result}").status_code == 200
+    assert client.get("/api/results", params={"order_ref": "PO-120/70"}).json()[0]["result_id"] == other_result
+    body = {"transformer_id": "test_230", "revision": revision, "order_ref": f" {order} "}
+    assert client.post("/api/run/prepare", json={"transformer_id": "test_230", "revision": revision,
+                                                "serial": "NO-ORDER"}).status_code == 422
+    assert client.post("/api/run/order", json={**body, "order_ref": "   "}).status_code == 400
+    opened = client.post("/api/run/order", json=body).json()
+    assert opened["order_ref"] == order and opened["state"] == "idle" and not opened["serial"]
+    assert client.get("/api/run/design").json()["transformer_id"] == "test_230"
+
+    # Exercise the physical-bench confirmation path with the simulator still connected.
+    runner = client.app.state.runner
+    monkeypatch.setattr(runner.bench.settings.supply, "mode", "auto")
+    monkeypatch.setattr(type(runner.bench), "simulated", property(lambda _: False))
+    session = {"order_id": opened["order_id"]}
+    scan = {**session, "scan_id": str(uuid4()), "serial": "BAR-ORDER-001"}
+    assert client.post("/api/run/scan", json=scan).status_code == 400
+    permit = client.post("/api/run/arm", json=session).json()["scan_permit"]
+    assert client.get("/api/run").json()["state"] == "idle"
+    assert client.post("/api/run/estop").status_code == 200
+    assert client.post("/api/run/scan", json={**scan, "permit": permit}).status_code == 400
+    new_permit = client.post("/api/run/arm", json=session).json()["scan_permit"]
+    assert new_permit != permit
+    assert client.post("/api/run/scan", json={**scan, "permit": permit}).status_code == 400
+    scan["permit"] = new_permit
+    started = client.post("/api/run/scan", json=scan).json()
+    assert started["state"] == "running" and not started["scan_permit"]
+    assert client.post("/api/run/scan", json=scan).json()["started_at"] == started["started_at"]
+    done = wait_done(client)
+    assert done["verdict"] == "PASS", done["message"]
+    history = client.get("/api/results", params={"order_ref": order}).json()
+    assert {row["result_id"] for row in history} == {prior_result, done["result_id"]}
+    detail = client.get(f"/api/results/{done['result_id']}").json()
+    assert detail["order_ref"] == order and detail["revision"] == revision and detail["operator"] == "op"
+    assert "order_ref," + order in client.get(f"/api/results/{done['result_id']}/csv").text
+    assert client.post("/api/run/scan", json={**scan, "scan_id": str(uuid4())}).status_code == 400
+    assert runner.bench.board.result_indicator == "PASS"
+    assert client.post("/api/run/finish").status_code == 200
+    assert runner.bench.board.result_indicator is None
+    sign_in(client, "admin")
+
+
+def test_remote_client_cannot_directly_start_the_bench(client):
+    remote = TestClient(app, base_url="https://dtect.test", client=("192.0.2.10", 50000))
+    sign_in(remote, "op")
+    assert remote.get("/api/session").json()["station"] is False
+    assert remote.post("/api/run/confirm").status_code == 403
+
+
+def test_http_lan_access_is_opt_in_and_keeps_bench_controls_local(client, monkeypatch):
+    lan = TestClient(app, base_url="http://10.250.232.70:8000", client=("10.250.232.80", 50000))
+    outside = TestClient(app, base_url="http://10.250.232.70:8000", client=("10.250.233.80", 50000))
+    monkeypatch.setattr(config, "HTTP_LAN_SUBNET", None)
+    assert lan.get("/api/health").status_code == 403
+
+    monkeypatch.setattr(config, "HTTP_LAN_SUBNET", ip_network("10.250.232.0/24"))
+    sign_in(lan, "op")
+    assert lan.get("/api/session").json()["station"] is False
+    assert lan.get("/api/results").status_code == 200
+    assert lan.post("/api/run/confirm").status_code == 403
+    assert lan.post("/api/run/estop").status_code == 403
+    assert outside.get("/api/health").status_code == 403
+
+
+def test_stop_prevents_output_if_worker_has_not_switched_supply(client, monkeypatch):
+    from threading import Event, Thread
+
+    save_test_recipe(client)
+    prepare(client, "SN-STOP-RACE")
+    runner = client.app.state.runner
+    waiting, release, shutdown = Event(), Event(), Event()
+    real_message = runner._set_message
+    real_safe_off = runner.bench.safe_off
+    real_supply = runner.bench.set_supply
+    enabled = []
+
+    def message(text):
+        if not waiting.is_set():
+            waiting.set()
+            assert release.wait(5)
+        real_message(text)
+
+    def off():
+        result = real_safe_off()
+        shutdown.set()
+        return result
+
+    def supply(level):
+        if level is not None:
+            enabled.append(level)
+        real_supply(level)
+
+    monkeypatch.setattr(runner, "_set_message", message)
+    monkeypatch.setattr(runner.bench, "safe_off", off)
+    monkeypatch.setattr(runner.bench, "set_supply", supply)
+    runner.bench.board.set_result_indicator("PASS")
+    assert client.post("/api/run/confirm").status_code == 200
+    assert runner.bench.board.result_indicator is None
+    stopper = Thread(target=runner.stop)
+    try:
+        assert waiting.wait(5)
+        stopper.start()
+        assert shutdown.wait(5)
+    finally:
+        release.set()
+        if stopper.ident is not None:
+            stopper.join(5)
+    done = wait_done(client)
+    assert done["verdict"] == "ABORTED"
+    assert runner.bench.board.result_indicator is None
+    assert done["result_id"]
+    assert enabled == []

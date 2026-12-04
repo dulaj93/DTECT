@@ -157,9 +157,14 @@ case "${1:-status}" in
         echo "Installed   : $(version)"
         echo "New version : $(head -1 "$SRC/RELEASE")"
 
-        if systemctl is-active --quiet dtect && \
-           curl -sf http://localhost:8000/api/run 2>/dev/null | grep -q '"state": *"running"'; then
-            die "a test is running — finish or stop it first"
+        if systemctl is-active --quiet dtect; then
+            status=$(curl -sf http://localhost:8000/api/health) || die "cannot check whether the station is busy"
+            if [[ "$status" != *'"station_busy"'* ]]; then
+                status=$(curl -sf http://localhost:8000/api/run) || die "cannot check the running station"
+            fi
+            if grep -Eq '"station_busy": *true|"state": *"(confirm|running)"' <<< "$status"; then
+                die "a test is pending or running — finish or stop it first"
+            fi
         fi
 
         echo "[1/4] Backing up the current version..."
@@ -173,8 +178,14 @@ case "${1:-status}" in
 
         echo "[3/4] Python packages..."
         if [ "$OLD_REQ" != "$(cat "$ROOT/backend/requirements.txt")" ]; then
-            if ! sudo -u "$PI_USER" -H "$ROOT/.venv/bin/pip" install -r "$ROOT/backend/requirements.txt" -q; then
-                echo "      Package install failed (needs internet) — restoring the previous version."
+            pip_source=()
+            if [ -d "$SRC/wheelhouse" ]; then
+                pip_source=(--no-index --find-links "$SRC/wheelhouse")
+            elif [ -d "$ROOT/wheelhouse" ]; then
+                pip_source=(--no-index --find-links "$ROOT/wheelhouse")
+            fi
+            if ! sudo -u "$PI_USER" -H "$ROOT/.venv/bin/pip" install "${pip_source[@]}" -r "$ROOT/backend/requirements.txt" -q; then
+                echo "      Package install failed — restoring the previous version."
                 restore_backup "$BK"
                 restart_app
                 die "update not installed; the previous version is running again"

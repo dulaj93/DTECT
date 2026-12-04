@@ -36,7 +36,7 @@ export default function StatusBar() {
   };
 
   return (
-    <header className="no-print h-16 shrink-0 bg-slate-950 text-white flex items-center gap-3 px-4">
+    <header className="no-print relative z-50 h-16 shrink-0 bg-slate-950 text-white flex items-center gap-3 px-4">
       <div className="flex items-center gap-3 w-[230px]">
         <div className="w-10 h-10 rounded-xl bg-brand-500 flex items-center justify-center font-black text-lg">D</div>
         <div className="leading-tight">
@@ -49,8 +49,8 @@ export default function StatusBar() {
         <Chip ok={false} icon={<WifiOff size={18} />} label="Backend" value="Reconnecting…" />
       ) : (
         <>
-          <Chip ok={!!bench?.board.connected} icon={<Cpu size={18} />} label="Controller"
-                value={bench?.board.connected ? bench.board.port ?? "OK" : "Not connected"} />
+          <Chip ok={!!bench?.board.connected && !bench.shutdown_failed} icon={<Cpu size={18} />} label="Controller"
+                value={bench?.board.connected ? bench.shutdown_failed ? "Check outputs" : bench.board.port ?? "OK" : "Not connected"} />
           {meter(bench?.v1, "V1 Input")}
           {meter(bench?.v2, "V2 Measure")}
           <Chip ok warn={bench?.supply.level != null} icon={<PlugZap size={18} />}

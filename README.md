@@ -12,11 +12,13 @@ and on a **Raspberry Pi** with a 10" touchscreen in kiosk mode (production).
 | Backend | Python 3.11+ · FastAPI · pyserial (relay controller) · hidapi (UT61B+ meters) |
 | Frontend | React 18 · TypeScript · Vite · Tailwind (built into `backend/dtect/web/`, so the Pi needs no Node.js) |
 | Controller | Arduino Mega 2560, firmware `firmware/dtect_controller` |
-| Storage | JSON files — recipes in `recipes/`, results in `data/results/` (no database) |
+| Storage | SQLite on the bench — accounts, design revisions, audit history, and test attempts |
 
 ---
 
 ## Start it
+
+Create the first administrator using the [account setup instructions](docs/production-workflow.md) before signing in.
 
 ### Windows
 
@@ -59,7 +61,7 @@ dtect update                         # from the USB stick (backup + rollback: dt
 dtect kiosk                          # back to the app
 ```
 
-Other PCs on the network can open `http://<pi-address>:8000` (handy for editing recipes).
+Windows PCs on the network use the HTTPS address configured for D-TECT. See the [local network and account setup](docs/production-workflow.md).
 Full step-by-step (first install, updates, maintenance, backups): [docs/raspberry-pi-setup.md](docs/raspberry-pi-setup.md).
 
 ---
@@ -68,14 +70,14 @@ Full step-by-step (first install, updates, maintenance, backups): [docs/raspberr
 
 | Screen | For | What it does |
 |---|---|---|
-| **Run** | Operator | Pick the transformer → enter serial → safety confirm → live steps with V1/V2 and diagram → big PASS/FAIL → next unit |
-| **Transformers** | Engineer | Create/edit recipes: details → windings & taps → relays & wire colours (auto-assign) → test steps (auto-generated) → review |
-| **Results** | Everyone | Units per day, step details, CSV download, print |
-| **Service** 🔒 | Technician | Manual relay routes, input supply, live meters, controller console |
-| **Settings** 🔒 | Technician | Ports, meter serials (V1/V2), supply mode, timings, simulator, PIN |
+| **Run** | Operator at the bench | Select an approved design, scan a serial number, check the verdict, and scan the next unit |
+| **Designs** | Engineer, Quality | Edit and submit design revisions, then approve or return them |
+| **Results** | Quality, Maintenance, Admin | Review attempts, measurements, and revisions, with CSV export |
+| **Service / Settings** | Maintenance, Admin at the bench | Diagnose and configure the controller, meters, and supply |
+| **Backups** | Maintenance, Admin | Download a recovery file, check daily copies, or restore data |
+| **Accounts / Audit** | Admin for accounts, Quality and Maintenance for audit | Manage access and review activity |
 
-🔒 = service PIN (default `1234`, change it in Settings). The red **STOP** button in the
-top bar is always available: it opens every relay and drops the supply.
+Use a named account for each person. The red **STOP** button at the bench requests relay and supply shutdown.
 
 ---
 
@@ -94,7 +96,7 @@ top bar is always available: it opens every relay and drops the supply.
    after **3** failing checks; each re-check opens and re-closes the route and takes fresh meter
    and phase readings. Mixed results (e.g. fail, pass, pass) are flagged "inconsistent". The V1
    input check uses the same 2 / 3 rule. (Settings › Measurement can raise, not lower, these.)
-7. Relays open, supply drops, the result is saved to `data/results/<date>/`.
+7. Relays open, supply drops, the result is saved in the local database.
 
 Details: [docs/user-guide.md](docs/user-guide.md) · [docs/hardware.md](docs/hardware.md) ·
 [docs/firmware-protocol.md](docs/firmware-protocol.md)
@@ -108,15 +110,16 @@ backend/dtect/        Python package
   domain/           recipe model, routing, ratio rules, step generation + validation
   engine/runner.py  test state machine
   hardware/         relay controller, meters (UT61B+), simulator, bench facade
-  storage/          recipe + result files
+  storage/          local database + legacy file readers
   api/              REST endpoints + /ws live data
   web/              built frontend (generated — do not edit)
 backend/tests/      pytest suite (runs on the simulator)
 frontend/           React source
 firmware/           Arduino Mega sketch
 config/             settings.example.json (settings.json is local, not in git)
-recipes/            transformer recipes (*.json)
-data/results/       test results (local, not in git)
+recipes/            seed designs (*.json), imported as drafts on first launch
+data/dtect.sqlite3  production data (local, not in git)
+data/results/       legacy JSON results, still readable
 deploy/             Windows launcher, Raspberry Pi setup + kiosk
 tools/              bench tools: meters, USB scan, relay click test
 docs/               hardware, protocol, user guide, relay test map (xlsx)
@@ -126,7 +129,7 @@ docs/               hardware, protocol, user guide, relay test map (xlsx)
 
 ```powershell
 python -m venv .venv; .venv\Scripts\pip install -r backend\requirements.txt
-.venv\Scripts\python -m pytest backend                 # 37 tests, simulator only
+.venv\Scripts\python -m pytest backend                 # simulator only
 .venv\Scripts\python -m uvicorn dtect.main:app --app-dir backend --reload --port 8000
 
 cd frontend; npm install

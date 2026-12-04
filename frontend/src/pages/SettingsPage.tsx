@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { Loader2, RefreshCw, Save } from "lucide-react";
 import { api, reportError } from "../api";
 import { useStore } from "../store";
-import ServiceLock from "../components/ServiceLock";
 import { Field, NumberInput, Toggle } from "../components/ui";
+import TouchInput from "../components/TouchInput";
 import type { Settings } from "../types";
 
 interface Discovered {
@@ -12,7 +12,7 @@ interface Discovered {
 }
 
 export default function SettingsPage() {
-  return <ServiceLock title="Settings"><SettingsForm /></ServiceLock>;
+  return <SettingsForm />;
 }
 
 function SettingsForm() {
@@ -62,10 +62,8 @@ function SettingsForm() {
 
       <section className="card p-5 grid grid-cols-2 gap-4">
         <h3 className="col-span-2 text-lg font-bold">Station</h3>
-        <Field label="Station name"><input className="input" value={s.station_name} onChange={(e) => edit((d) => { d.station_name = e.target.value; })} /></Field>
-        <Field label="New service PIN" hint="Leave empty to keep the current PIN">
-          <input className="input" inputMode="numeric" value={s.service_pin} onChange={(e) => edit((d) => { d.service_pin = e.target.value.replace(/\D/g, ""); })} />
-        </Field>
+        <Field label="Station name"><TouchInput className="input" keyboardLabel="Station name keyboard" value={s.station_name}
+          onValueChange={(value) => edit((d) => { d.station_name = value; })} /></Field>
       </section>
 
       <section className="card p-5 grid grid-cols-2 gap-4">
@@ -117,7 +115,7 @@ function SettingsForm() {
       <section className="card p-5 grid grid-cols-3 gap-4">
         <h3 className="col-span-3 text-lg font-bold">Measurement</h3>
         <Field label="Settle time per step (s)"><NumberInput value={s.run.settle_s} onChange={(v) => edit((d) => { d.run.settle_s = v; })} /></Field>
-        <Field label="Readings averaged" hint="Consecutive readings that must agree"><NumberInput value={s.run.samples} step="1" onChange={(v) => edit((d) => { d.run.samples = Math.max(1, Math.round(v)); })} /></Field>
+        <Field label="Readings averaged" hint="Consecutive readings that must agree"><NumberInput value={s.run.samples} onChange={(v) => edit((d) => { d.run.samples = Math.max(1, Math.round(v)); })} /></Field>
         <Field label="Readings agree within (%)" hint={`or within ${s.run.stable_min_delta_v} V for low readings`}>
           <NumberInput value={s.run.stable_tolerance_percent} onChange={(v) => edit((d) => { d.run.stable_tolerance_percent = Math.max(0.1, v); })} />
         </Field>
@@ -125,19 +123,19 @@ function SettingsForm() {
           <NumberInput value={s.run.stable_timeout_s} onChange={(v) => edit((d) => { d.run.stable_timeout_s = Math.max(1, v); })} />
         </Field>
         <Field label="Checks to confirm a PASS" hint="Independent measurements that must all pass">
-          <NumberInput value={s.run.pass_confirmations} step="1" onChange={(v) => edit((d) => { d.run.pass_confirmations = Math.min(5, Math.max(2, Math.round(v))); })} />
+          <NumberInput value={s.run.pass_confirmations} onChange={(v) => edit((d) => { d.run.pass_confirmations = Math.min(5, Math.max(2, Math.round(v))); })} />
         </Field>
         <Field label="Checks to confirm a FAIL" hint="A step fails only after this many failing measurements">
-          <NumberInput value={s.run.fail_confirmations} step="1" onChange={(v) => edit((d) => { d.run.fail_confirmations = Math.min(5, Math.max(3, Math.round(v))); })} />
+          <NumberInput value={s.run.fail_confirmations} onChange={(v) => edit((d) => { d.run.fail_confirmations = Math.min(5, Math.max(3, Math.round(v))); })} />
         </Field>
         <Field label="Phase check">
           <Toggle checked={s.run.phase_check} onChange={(v) => edit((d) => { d.run.phase_check = v; })} label={s.run.phase_check ? "On" : "Off"} />
         </Field>
         <Field label="Phase readings averaged" hint="Each reading = 100 ms of input samples">
-          <NumberInput value={s.run.phase_samples} step="1" onChange={(v) => edit((d) => { d.run.phase_samples = Math.min(20, Math.max(1, Math.round(v))); })} />
+          <NumberInput value={s.run.phase_samples} onChange={(v) => edit((d) => { d.run.phase_samples = Math.min(20, Math.max(1, Math.round(v))); })} />
         </Field>
         <Field label="In-phase threshold (% HIGH)" hint="Average share of HIGH samples needed for IN">
-          <NumberInput value={s.run.phase_threshold_percent} step="1" onChange={(v) => edit((d) => { d.run.phase_threshold_percent = Math.min(100, Math.max(1, v)); })} />
+          <NumberInput value={s.run.phase_threshold_percent} onChange={(v) => edit((d) => { d.run.phase_threshold_percent = Math.min(100, Math.max(1, v)); })} />
         </Field>
       </section>
     </div>

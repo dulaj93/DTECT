@@ -1,3 +1,8 @@
+export type Role = "operator" | "supervisor" | "engineer" | "quality" | "maintenance" | "admin";
+export interface User { id: string; role: Role; station: boolean; password_change_required: boolean }
+export const PASSWORD_MIN = 4;
+export const PASSWORD_MAX = 128;
+
 // Mirrors the backend models (backend/dtect/domain/recipe.py, engine/runner.py).
 
 export interface Tap {
@@ -55,6 +60,11 @@ export interface Recipe {
 }
 
 export interface RecipeSummary {
+  revision: number;
+  status: "draft" | "review" | "approved" | "superseded";
+  author: string;
+  reviewer: string | null;
+  comment: string;
   transformer_id: string;
   name: string;
   type?: string;
@@ -118,6 +128,7 @@ export interface RunSnapshot {
   state: RunState;
   recipe: null | {
     transformer_id: string;
+    revision: number;
     name: string;
     supply_level: number;
     energize_winding: string | null;
@@ -126,6 +137,10 @@ export interface RunSnapshot {
   supply_mode: "manual" | "auto";
   operator: string;
   serial: string;
+  order_ref: string | null;
+  order_id: string | null;
+  scan_permit: string | null;
+  simulated: boolean;
   steps: RunStep[];
   current: number;
   verdict: Verdict | null;
@@ -153,6 +168,7 @@ export interface MeterStatus {
 
 export interface BenchStatus {
   simulated: boolean;
+  shutdown_failed: boolean;
   board: { connected: boolean; port: string | null; ident: string | null; error: string | null; watchdog_tripped: boolean };
   route: RouteInfo | null;
   supply: { mode: "manual" | "auto"; level: number | null };
@@ -175,7 +191,6 @@ export interface Meta {
 
 export interface Settings {
   station_name: string;
-  service_pin: string;
   hardware: { simulate: boolean; relay_port: string; relay_baud: number; heartbeat_s: number };
   meters: { v1_serial: string; v2_serial: string };
   supply: { mode: "manual" | "auto"; levels: number[]; v1_tolerance_percent: number };
@@ -188,6 +203,8 @@ export interface Settings {
 }
 
 export interface ResultSummary {
+  order_ref?: string | null;
+  revision?: number;
   time: string;
   transformer_id: string;
   transformer: string;

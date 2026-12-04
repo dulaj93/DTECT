@@ -33,6 +33,7 @@ class Bench:
         self.board_error: Optional[str] = None
         self.route_now: Optional[Route] = None
         self.supply_now: Optional[int] = None
+        self.shutdown_failed = True
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._busy = threading.Lock()      # serialises connect vs. heartbeat
@@ -80,7 +81,7 @@ class Bench:
                         try:
                             self.board.connect(hs.relay_port, hs.relay_baud)
                             self.board_error = None
-                            self.route_now, self.supply_now = None, None
+                            self.safe_off()
                         except Exception as exc:
                             self.board_error = str(exc)
                             next_try = time.time() + self.RECONNECT_S
@@ -114,6 +115,10 @@ class Bench:
             self.world.manual_supply = level
         self.supply_now = level
 
+    def set_result_indicator(self, verdict: str | None) -> None:
+        if self.board is not None:
+            self.board.set_result_indicator(verdict)
+
     def phase_reading(self) -> dict:
         """Average several PHASE windows; in phase if the mean share of HIGH ≥ threshold.
 
@@ -133,14 +138,17 @@ class Bench:
     def phase(self) -> Optional[bool]:
         return self.phase_reading()["in_phase"]
 
-    def safe_off(self) -> None:
-        """Open every relay and drop the supply. Never raises — used by STOP."""
+    def safe_off(self) -> bool:
+        """Request supply off and open relays, and report whether both commands succeeded."""
+        ok = True
         for action in (lambda: self.set_supply(None), self.open_all):
             try:
                 action()
             except Exception as exc:
+                ok = False
                 log.warning("safe_off: %s", exc)
-        self.route_now, self.supply_now = None, None
+        self.shutdown_failed = not ok
+        return ok
 
     def use_recipe(self, recipe: Recipe) -> None:
         """Tell the simulator which transformer is connected (no-op on the real bench)."""
@@ -155,6 +163,7 @@ class Bench:
         r = self.route_now
         return {
             "simulated": self.simulated,
+            "shutdown_failed": self.shutdown_failed,
             "board": {
                 "connected": bool(b and b.connected), "port": getattr(b, "port", None),
                 "ident": getattr(b, "ident", None), "error": None if b and b.connected else self.board_error,

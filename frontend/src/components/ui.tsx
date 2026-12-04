@@ -1,6 +1,7 @@
 import { ReactNode, useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, Delete, Info, X, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
 import { useStore } from "../store";
+import TouchInput, { keepTouchInputFocus } from "./TouchInput";
 
 export function Field({ label, children, hint, className = "" }: { label: string; children: ReactNode; hint?: string; className?: string }) {
   return (
@@ -12,13 +13,11 @@ export function Field({ label, children, hint, className = "" }: { label: string
   );
 }
 
-export function NumberInput({ value, onChange, step = "any", className = "input", ...rest }: {
+export function NumberInput({ value, onChange, className = "input", keyboardLabel = "Number keypad", ...rest }: {
   value: number | null | undefined;
   onChange: (v: number) => void;
-  step?: string;
   className?: string;
-  min?: number;
-  max?: number;
+  keyboardLabel?: string;
   disabled?: boolean;
   placeholder?: string;
 }) {
@@ -29,15 +28,14 @@ export function NumberInput({ value, onChange, step = "any", className = "input"
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
   return (
-    <input
-      type="number"
-      inputMode="decimal"
-      step={step}
+    <TouchInput
+      numeric keyboardLabel={keyboardLabel}
       className={className}
       value={text}
-      onChange={(e) => {
-        setText(e.target.value);
-        const n = parseFloat(e.target.value);
+      onValueChange={(next) => {
+        if (!/^[+-]?\d*(?:\.\d*)?(?:[eE][+-]?\d*)?$/.test(next)) return;
+        setText(next);
+        const n = parseFloat(next);
         onChange(Number.isFinite(n) ? n : 0);
       }}
       {...rest}
@@ -58,12 +56,12 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
 
 export function Modal({ title, children, onClose, wide = false }: { title: ReactNode; children: ReactNode; onClose?: () => void; wide?: boolean }) {
   return (
-    <div className="fixed inset-0 z-40 bg-slate-900/50 flex items-center justify-center p-6" onClick={onClose}>
+    <div className="fixed inset-x-0 top-0 bottom-[var(--touch-keyboard-height,0px)] z-40 bg-slate-900/50 flex items-center justify-center p-6" onClick={onClose}>
       <div className={`card w-full ${wide ? "max-w-5xl" : "max-w-lg"} max-h-full flex flex-col shadow-2xl`} onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between px-6 pt-5 pb-3">
           <h2 className="text-xl font-bold">{title}</h2>
           {onClose && (
-            <button className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close">
+            <button className="btn btn-ghost btn-sm" onPointerDown={keepTouchInputFocus} onClick={onClose} aria-label="Close">
               <X size={20} />
             </button>
           )}
@@ -104,33 +102,6 @@ export function IssueList({ issues }: { issues: { level: string; message: string
         </li>
       ))}
     </ul>
-  );
-}
-
-/** Big touch keypad for the service PIN. */
-export function PinPad({ onSubmit, error }: { onSubmit: (pin: string) => void; error?: string }) {
-  const [pin, setPin] = useState("");
-  const press = (k: string) => {
-    if (k === "del") setPin((p) => p.slice(0, -1));
-    else if (k === "ok") {
-      onSubmit(pin);
-      setPin("");
-    } else if (pin.length < 8) setPin((p) => p + k);
-  };
-  return (
-    <div className="w-72 mx-auto">
-      <div className="h-14 mb-4 rounded-xl bg-slate-100 flex items-center justify-center text-3xl tracking-[0.5em] font-bold">
-        {"•".repeat(pin.length) || <span className="text-base tracking-normal font-medium text-slate-400">Enter PIN</span>}
-      </div>
-      {error && <p className="text-center text-fail-600 font-medium mb-3">{error}</p>}
-      <div className="grid grid-cols-3 gap-3">
-        {["1", "2", "3", "4", "5", "6", "7", "8", "9", "del", "0", "ok"].map((k) => (
-          <button key={k} onClick={() => press(k)} className={`btn btn-lg text-2xl ${k === "ok" ? "btn-primary" : ""}`}>
-            {k === "del" ? <Delete /> : k === "ok" ? "OK" : k}
-          </button>
-        ))}
-      </div>
-    </div>
   );
 }
 

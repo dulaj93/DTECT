@@ -26,3 +26,7 @@ Thumbs.db
 
 # USB update files (deploy/windows/make_update.ps1)
 releases/
+wheelhouse/
+
+# Station-specific backup mount
+config/backup-mount.txt

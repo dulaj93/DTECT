@@ -39,14 +39,14 @@ Needs internet once (for system and Python packages), but no credentials.
    Run `setup_kiosk.sh` last. On the Pi's own screen it ends your login and switches to the
    app (and the Pi boots into the app from now on).
 
-4. In the app: **Settings** (PIN `1234`) → check the V1/V2 meter serials → **change the PIN**.
+4. In the app: sign in as a Maintenance or Administrator user and check the V1/V2 meter serials in **Settings**. See [account setup](production-workflow.md).
 
 The Arduino firmware (`firmware/dtect_controller`) is flashed from the PC with the
 Arduino IDE.
 
 ## 2. Maintenance on the bench (no PC, no SSH)
 
-**Leave the kiosk:** app → **Service** → enter PIN → **Exit to terminal** → log in.
+**Stop D-TECT and leave the kiosk:** app → **Service** while signed in as Maintenance or Admin → **Exit to terminal** → log in. This stops the backend and the fullscreen browser. Boot settings stay as configured.
 (Only shown on the Pi. A reboot always returns to the kiosk.)
 
 Then use the `dtect` command:

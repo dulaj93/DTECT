@@ -1,15 +1,26 @@
-"""Recipe CRUD + editor helpers (check, auto-assign relays, generate steps)."""
+"""Revisioned transformer designs and editor helpers."""
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from typing import Literal
 
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from dtect.api.deps import current_user, require_roles
 from dtect.api.settings import kiosk_exit_available
 from dtect.domain.recipe import SUPPLY_LEVELS, WIRE_COLORS, Recipe
 from dtect.domain.routing import RoutingError
 from dtect.domain.sequence import auto_assign_relays, build_steps, generate_rules, validate_recipe
-from dtect.storage import recipes as store
+from dtect.storage import workflow as store
 
-router = APIRouter(prefix="/api", tags=["recipes"])
+router = APIRouter(prefix="/api", tags=["designs"])
+editor = require_roles("engineer", "admin")
+designer = require_roles(*store.DESIGN_ROLES)
+
+
+class Review(BaseModel):
+    action: Literal["submit", "approve", "return"]
+    comment: str = Field(default="", max_length=1000)
 
 
 @router.get("/meta")
@@ -19,55 +30,65 @@ def meta():
         "supply_levels": list(SUPPLY_LEVELS),
         "relay_groups": {"A1": [1, 16], "A2": [17, 32], "B": [37, 40],
                          "gates_a": [33, 34], "gates_b": [35, 36]},
-        "kiosk_exit": kiosk_exit_available(),   # Pi kiosk: Service → Exit to terminal
+        "kiosk_exit": kiosk_exit_available(),
     }
 
 
 @router.get("/recipes")
-def list_recipes():
-    return store.list_recipes()
+def list_recipes(approved: bool = False, user=Depends(current_user)):
+    output = []
+    for row in store.designs(approved=approved or user["role"] not in store.DESIGN_ROLES):
+        recipe = Recipe.model_validate_json(row["payload"])
+        output.append({
+            "transformer_id": recipe.transformer_id, "name": recipe.name,
+            "supply_level": recipe.test.supply_level, "windings": len(recipe.windings),
+            "steps": len(build_steps(recipe)), "modified": row["modified"],
+            "revision": row["revision"], "status": row["status"], "author": row["author"],
+            "reviewer": row["reviewer"], "comment": row["comment"],
+            "problems": sum(issue.level == "error" for issue in validate_recipe(recipe)),
+        })
+    return output
 
 
 @router.get("/recipes/{transformer_id}")
-def get_recipe(transformer_id: str):
-    try:
-        return store.load_recipe(transformer_id).to_json()
-    except store.RecipeNotFound:
-        raise HTTPException(404, f"Transformer '{transformer_id}' not found")
+def get_recipe(transformer_id: str, revision: int | None = None, user=Depends(current_user)):
+    row = store.design(transformer_id, revision=revision, approved=user["role"] not in store.DESIGN_ROLES)
+    if row is None:
+        raise HTTPException(404, "Design revision not found")
+    return Recipe.model_validate_json(row["payload"]).to_json()
 
 
 @router.put("/recipes/{transformer_id}")
-def save_recipe(transformer_id: str, recipe: Recipe):
+def save_recipe(transformer_id: str, recipe: Recipe, base: int | None = Query(default=None, ge=1),
+                user=Depends(editor)):
     if recipe.transformer_id != transformer_id:
-        raise HTTPException(400, "The ID in the address and the recipe do not match")
-    store.save_recipe(recipe)
-    return {"recipe": recipe.to_json(), "issues": [i.model_dump() for i in validate_recipe(recipe)]}
+        raise HTTPException(400, "The ID in the address and design do not match")
+    revision = store.save_design(recipe, user["id"], base)
+    return {"recipe": recipe.to_json(), "revision": revision, "issues": validate_recipe(recipe)}
 
 
-@router.delete("/recipes/{transformer_id}")
-def delete_recipe(transformer_id: str):
-    try:
-        store.delete_recipe(transformer_id)
-    except store.RecipeNotFound:
-        raise HTTPException(404, f"Transformer '{transformer_id}' not found")
-    return {"ok": True}
+@router.post("/recipes/{transformer_id}/{revision}/review")
+def review(transformer_id: str, revision: int, body: Review, user=Depends(designer)):
+    roles = ("engineer", "admin") if body.action == "submit" else ("quality", "admin")
+    if user["role"] not in roles:
+        raise HTTPException(403, "Your role cannot perform this design transition")
+    return {"status": store.transition(transformer_id, revision, body.action, user["id"], body.comment)}
 
 
-@router.post("/recipes-tools/check")
+@router.post("/recipes-tools/check", dependencies=[Depends(designer)])
 def check(recipe: Recipe):
-    return {"issues": [i.model_dump() for i in validate_recipe(recipe)],
-            "steps": [s.model_dump() for s in build_steps(recipe)]}
+    return {"issues": validate_recipe(recipe), "steps": build_steps(recipe)}
 
 
-@router.post("/recipes-tools/auto-assign")
+@router.post("/recipes-tools/auto-assign", dependencies=[Depends(editor)])
 def auto_assign(recipe: Recipe):
     try:
         return auto_assign_relays(recipe).to_json()
     except RoutingError as exc:
-        raise HTTPException(400, str(exc))
+        raise HTTPException(400, str(exc)) from exc
 
 
-@router.post("/recipes-tools/generate-steps")
+@router.post("/recipes-tools/generate-steps", dependencies=[Depends(editor)])
 def generate_steps(recipe: Recipe):
     if recipe.energize_winding is None:
         raise HTTPException(400, "Choose the energized winding first")

@@ -4,6 +4,7 @@
 
 @layer base {
   html, body, #root { height: 100%; }
+  #root { height: calc(100% - var(--touch-keyboard-height, 0px)); }
   body { @apply bg-slate-100 text-slate-800 antialiased select-none; font-feature-settings: "tnum"; }
   input, textarea, select { @apply select-text; }
   /* touch: no grey flash, no double-tap zoom */

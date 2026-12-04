@@ -1,36 +1,47 @@
-"""
-One WebSocket (/ws) for live data:
-    {"type": "run",   "data": runner snapshot}   on every runner change
-    {"type": "bench", "data": bench status}      twice a second
-"""
+"""Authenticated local bench updates."""
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
-from typing import Set
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from dtect.api.deps import is_local
+from dtect.engine.runner import TestRunner
+from dtect.storage import workflow
+
 log = logging.getLogger(__name__)
 router = APIRouter()
+BENCH_ROLES = ("operator", "admin", "maintenance")
 
 
 class Hub:
     def __init__(self) -> None:
-        self.clients: Set[WebSocket] = set()
+        self.clients: set[WebSocket] = set()
         self.loop: asyncio.AbstractEventLoop | None = None
 
+    async def send(self, ws: WebSocket, message: dict, user: dict) -> None:
+        if message["type"] == "run":
+            if user["role"] == "maintenance":
+                return
+            message = {**message, "data": TestRunner.visible(message["data"], user["id"])}
+        await ws.send_text(json.dumps(message, default=str))
+
     async def send_all(self, message: dict) -> None:
-        text = json.dumps(message, default=str)
         for ws in list(self.clients):
             try:
-                await ws.send_text(text)
+                user = workflow.identity(ws.cookies.get(workflow.COOKIE, ""))
+                if not user or user["password_change_required"] or user["role"] not in BENCH_ROLES:
+                    self.clients.discard(ws)
+                    await ws.close(code=1008)
+                    continue
+                await self.send(ws, message, user)
             except Exception:
                 self.clients.discard(ws)
 
     def publish(self, message: dict) -> None:
-        """Thread-safe: callable from the runner / hardware threads."""
         if self.loop and self.clients:
             asyncio.run_coroutine_threadsafe(self.send_all(message), self.loop)
 
@@ -50,14 +61,20 @@ async def bench_ticker(app) -> None:
 
 @router.websocket("/ws")
 async def websocket(ws: WebSocket):
+    origin = ws.headers.get("origin")
+    user = workflow.identity(ws.cookies.get(workflow.COOKIE, ""))
+    if (not is_local(ws) or not user or user["password_change_required"] or user["role"] not in BENCH_ROLES
+            or (origin and urlsplit(origin).netloc != ws.headers.get("host"))):
+        await ws.close(code=1008)
+        return
     await ws.accept()
     hub.clients.add(ws)
     app = ws.app
-    await ws.send_text(json.dumps({"type": "run", "data": app.state.runner.snapshot()}, default=str))
-    await ws.send_text(json.dumps({"type": "bench", "data": app.state.bench.status()}, default=str))
     try:
+        await hub.send(ws, {"type": "run", "data": app.state.runner.snapshot()}, user)
+        await hub.send(ws, {"type": "bench", "data": app.state.bench.status()}, user)
         while True:
-            await ws.receive_text()          # clients don't send anything; keeps the socket open
+            await ws.receive_text()
     except WebSocketDisconnect:
         pass
     finally:

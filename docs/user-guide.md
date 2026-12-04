@@ -2,26 +2,22 @@
 
 ## Operator: testing units
 
-1. **Run** screen → tap the transformer card (search by name or ID).
-   A red *Needs fixing* badge means the recipe is incomplete — ask the engineer.
-2. Enter your name once (remembered) and **scan or type the serial number** → *Start test*.
-3. Check the three points in the confirmation box:
-   - the transformer is connected with the right lead colours,
-   - the safety cover is closed,
-   - the input voltage is **set to the level shown** (manual mode) or will switch automatically.
-   Then *Power on & test*.
-4. Watch the steps fill in. The diagram highlights the winding being measured.
-5. Result:
-   - **PASS** (green) — scan the next serial and press *Next* (or Enter).
-   - **FAIL** (red) — the failed steps are marked; *Retest* the same unit or move on.
-   - **STOPPED / NOT TESTED** — the reason is shown (e.g. "Input voltage is 205 V but this test needs 230 V").
-6. *Finish* when the batch is done.
+1. Tap anywhere on the D-TECT welcome screen, then sign in with your operator ID and password on the bench. Tap either field to open the touch keyboard.
+2. Open **Run** and select an approved design. Use its schematic to connect the DUT to the test leads.
+3. Enter the order reference and choose **Start order**. Results opens with all recorded attempts for that exact reference across test dates.
+4. On the real bench, check the leads, close the safety cover, and make sure nobody is touching the unit. In manual supply mode, check the voltage selector against the value shown. Select **Confirm setup** to enable scanning for this unit.
+5. Scan the serial number in the focused field. A scanner in USB keyboard mode with an Enter suffix starts the test. For manual entry, use **Keypad** or type the serial and select **Start test**.
+6. Review the verdict and measurements. Repeat the setup check for the next DUT, use **Retest** to repeat a serial, or select **Finish order** to return to design selection. Open **Order results** to review previous attempts and select a serial to see its measurements.
 
-**STOP** (top right, red) works on every screen: all relays open and the supply drops at once.
+The red **STOP** button at the bench requests relay and supply shutdown. If the station reports that shutdown commands were unconfirmed, check the bench locally before continuing.
+
+Tap a text field to open the on-screen keyboard. The unit serial field stays ready for the scanner, with **Keypad** available for manual entry.
+
+Every signed-in role can browse **Results** by date or order reference, open individual measurements, and download CSV files.
 
 ## Engineer: creating a transformer
 
-**Transformers → New transformer**, then work through the tabs (the diagram on the right
+**Designs → New design**, then work through the tabs (the diagram on the right
 updates as you type; the status chip shows how many problems remain):
 
 1. **Details** — name (the ID is created from it), type, VA, and the **input voltage** the
@@ -35,7 +31,7 @@ updates as you type; the status chip shows how many problems remain):
    Change any number if the harness differs, and pick each lead's wire colour.
 4. **Test steps** — generated automatically. Untick steps you do not want, adjust
    tolerance per step. Re-generating keeps these changes.
-5. **Review** — fix every red item, then **Save**.
+5. **Review** — fix every red item, **Save**, and select **Submit to Quality**.
 
 ### Tolerances
 
@@ -44,17 +40,22 @@ The **min Δ** is a floor for small voltages: at 5 % a 1 V winding would get onl
 which meter noise alone can exceed; with min Δ = 0.1 V it gets ±0.1 V. Large windings are
 unaffected (230 V at 5 % = ±11.5 V).
 
-## Technician
+## Quality
 
-- **Service** (PIN): close any single route by hand (A: one start + one end relay, or B),
-  read the phase input, switch/record the supply level, see both meters live, and watch the
-  controller traffic in *Console*.
-- **Settings** (PIN): controller port (or auto-detect), V1/V2 meter serials, supply mode
-  (manual/automatic), V1 tolerance, settle time, averaging, phase check, simulator, PIN.
-- **Simulator**: Settings › Simulator ON (or `start.bat simulate`) runs everything without
-  hardware — results are marked *Simulator run*.
+Open an in-review revision from **Designs**. Use its tabs to inspect the saved parameters and generated test steps. Select **Approve revision** to release it for production, or **Return to Engineering** with a reason. Approval requires a different account than the author. The **Results** screen identifies the revision and operator for every saved attempt.
 
-### Bench tools (stop the app first; one program per port)
+## Maintenance and administration
+
+- **Service** has manual relay and supply controls, phase readings, live meters, and the controller console.
+- **Settings** has meter assignments, the supply mode, measurement timings and thresholds, and the simulator setting.
+- **Accounts** lets administrators manage all accounts. Supervisors can create operator accounts and reset operator passwords.
+- Sign in with the temporary password supplied when an account is created or reset, then choose a new password of at least four characters. Use **Change password** in the app header to update it later.
+- **Audit** shows approvals, account activity, and maintenance actions.
+- **Backups** lets Maintenance and Admin check their daily copies, download a backup, or restore designs, results, and users. See [backup and recovery setup](production-workflow.md#backups-and-recovery).
+
+### Bench tools on Windows
+
+Stop D-TECT before running these tools so they can open the bench ports.
 
 ```
 .venv\Scripts\python tools\read_dual_continuous.py --v1 201975524A08 --v2 201929524E08
@@ -62,10 +63,4 @@ unaffected (230 V at 5 % = ±11.5 V).
 .venv\Scripts\python tools\scan_usb.py
 ```
 
-### Where things are stored
-
-| What | Where | Backup? |
-|---|---|---|
-| Recipes | `recipes/<id>.json` | in git |
-| Results | `data/results/<date>/` (one JSON per unit + `summary.csv`) | copy the folder |
-| Settings | `config/settings.json` | local per bench |
+See [local network and account setup](production-workflow.md) for first-time setup and backups.

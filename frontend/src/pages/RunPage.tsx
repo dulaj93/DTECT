@@ -1,40 +1,41 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   AlertTriangle, CheckCircle2, ChevronRight, CircleDashed, Loader2, Play, RotateCcw, Search, ShieldCheck,
   SkipForward, Square, XCircle, Zap,
 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
 import { api, reportError } from "../api";
 import { useStore } from "../store";
 import Diagram from "../components/Diagram";
+import OrderControls, { orderResultsPath } from "../components/OrderControls";
+import TouchInput, { keepTouchInputFocus } from "../components/TouchInput";
 import { Empty, fmtV, Modal } from "../components/ui";
 import type { Recipe, RecipeSummary, RunSnapshot, RunStep } from "../types";
-
-const LS_OPERATOR = "dtect.operator";
-const remember = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
-const recall = (k: string) => { try { return localStorage.getItem(k) ?? ""; } catch { return ""; } };
 
 export default function RunPage() {
   const run = useStore((s) => s.run);
   if (!run) return <div className="p-10 text-slate-500 flex items-center gap-2"><Loader2 className="animate-spin" /> Connecting…</div>;
+  if (run.state === "idle" && run.order_id) return <OrderReady key={run.order_id} run={run} />;
   if (run.state === "idle") return <Setup />;
+  if (!run.recipe) return <div className="p-5">Station in use by another operator.</div>;
   return <Live run={run} />;
 }
 
-/* ─────────────────────────── 1. choose transformer + unit ─────────────────────────── */
+/* ─────────────────────────── Choose the design and open an order ─────────────────────────── */
 
 function Setup() {
   const navigate = useNavigate();
   const [list, setList] = useState<RecipeSummary[] | null>(null);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string>("");
-  const [operator, setOperator] = useState(recall(LS_OPERATOR));
-  const [serial, setSerial] = useState("");
+  const submitting = useRef(false);
+  const [order, setOrder] = useState("");
+  const [schematic, setSchematic] = useState<Recipe | null>(null);
+  const [schematicError, setSchematicError] = useState("");
   const [busy, setBusy] = useState(false);
-  const serialRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    api.get<RecipeSummary[]>("/api/recipes").then(setList).catch(reportError);
+    api.get<RecipeSummary[]>("/api/recipes?approved=true").then(setList).catch(reportError);
   }, []);
 
   const shown = useMemo(() => {
@@ -42,16 +43,29 @@ function Setup() {
     return (list ?? []).filter((r) => !q || r.name.toLowerCase().includes(q) || r.transformer_id.includes(q));
   }, [list, query]);
   const pick = list?.find((r) => r.transformer_id === selected);
+  useEffect(() => {
+    if (!pick) return;
+    let current = true;
+    api.get<Recipe>(`/api/recipes/${encodeURIComponent(pick.transformer_id)}?revision=${pick.revision}`)
+      .then((recipe) => { if (current) setSchematic(recipe); })
+      .catch((e: Error) => { if (current) setSchematicError(e.message); });
+    return () => { current = false; };
+  }, [pick]);
 
   const start = async () => {
-    if (!pick || !serial.trim()) return;
+    if (!pick || !schematic || !order.trim() || submitting.current) return;
+    submitting.current = true;
     setBusy(true);
-    remember(LS_OPERATOR, operator);
     try {
-      await api.post("/api/run/prepare", { transformer_id: pick.transformer_id, operator, serial });
+      const run = await api.post<RunSnapshot>("/api/run/order", {
+        transformer_id: pick.transformer_id, revision: pick.revision, order_ref: order,
+      });
+      useStore.setState({ run });
+      navigate(orderResultsPath(run.order_ref ?? order.trim()));
     } catch (e) {
       reportError(e);
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   };
@@ -60,16 +74,17 @@ function Setup() {
     <div className="h-full flex gap-5 p-5">
       <section className="flex-1 min-w-0 flex flex-col">
         <div className="flex items-center gap-3 mb-4">
-          <h1 className="text-2xl font-bold flex-1">1 · Choose the transformer</h1>
+          <h1 className="text-2xl font-bold flex-1">Choose the transformer</h1>
           <div className="relative w-80">
             <Search size={18} className="absolute left-3 top-3.5 text-slate-400" />
-            <input className="input pl-10" placeholder="Search name or ID" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <TouchInput id="design-search" keyboardLabel="Design search keyboard" aria-label="Search name or ID"
+              className="input pl-10" placeholder="Search name or ID" value={query} onValueChange={setQuery} />
           </div>
         </div>
         <div className="flex-1 overflow-auto -m-1 p-1">
           {list && !shown.length && (
-            <Empty icon={<Search size={48} />} title="No transformers found">
-              <button className="btn btn-primary mt-3" onClick={() => navigate("/recipes/new")}>Create a transformer</button>
+            <Empty icon={<Search size={48} />} title={query ? "No matching designs" : "No approved designs"}>
+              {!query && "Approved designs appear here after Quality review."}
             </Empty>
           )}
           <div className="grid grid-cols-2 xl:grid-cols-3 gap-3">
@@ -79,7 +94,7 @@ function Setup() {
                 <button
                   key={r.transformer_id}
                   disabled={!!r.error}
-                  onClick={() => { setSelected(r.transformer_id); setTimeout(() => serialRef.current?.focus(), 50); }}
+                  onClick={() => { setSelected(r.transformer_id); setSchematic(null); setSchematicError(""); setOrder(""); }}
                   className={`card text-left p-4 transition border-2 ${active ? "border-brand-500 ring-4 ring-brand-100" : "border-transparent hover:border-slate-300"} disabled:opacity-50`}
                 >
                   <div className="font-bold text-lg leading-snug line-clamp-2">{r.name}</div>
@@ -103,46 +118,58 @@ function Setup() {
         </div>
       </section>
 
-      <aside className="w-[380px] shrink-0 card p-5 flex flex-col gap-4">
-        <h2 className="text-2xl font-bold">2 · Unit details</h2>
-        <div className={`rounded-xl p-4 ${pick ? "bg-brand-50" : "bg-slate-50"}`}>
-          <div className="label">Transformer</div>
-          <div className="font-bold text-lg">{pick?.name ?? <span className="text-slate-400 font-medium">Pick one on the left</span>}</div>
-          {pick && <div className="text-sm text-slate-600 mt-1">Input {pick.supply_level} V · {pick.steps} measurements</div>}
-        </div>
-        <label>
-          <span className="label">Operator</span>
-          <input className="input h-12 text-lg" value={operator} onChange={(e) => setOperator(e.target.value)} placeholder="Your name" />
-        </label>
-        <label>
-          <span className="label">Serial number</span>
-          <input
-            ref={serialRef}
-            className="input h-14 text-2xl font-mono"
-            value={serial}
-            onChange={(e) => setSerial(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && start()}
-            placeholder="Scan or type"
-          />
-        </label>
-        <div className="flex-1" />
-        <button className="btn btn-pass btn-xl w-full" disabled={!pick || !serial.trim() || busy} onClick={start}>
-          {busy ? <Loader2 className="animate-spin" /> : <Play size={28} />} Start test
-        </button>
-      </aside>
+      {pick && <Modal wide title={pick.name} onClose={busy ? undefined : () => setSelected("")}>
+        <p className="mb-2 text-sm text-slate-600">Rev {pick.revision} · Input {pick.supply_level} V · {pick.steps} measurements</p>
+        <h3 className="font-semibold">DUT connection schematic</h3>
+        <p className="text-sm text-slate-600">Match the DUT leads to the bench terminals shown before starting the order.</p>
+        {schematicError ? <p role="alert" className="py-4 text-fail-600">{schematicError}</p>
+          : schematic ? <Diagram recipe={schematic} height="clamp(210px, 36dvh, 380px)" />
+          : <p role="status" className="py-4 text-slate-500">Loading schematic…</p>}
+        <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); start(); }}>
+          <div className="flex-1 min-w-64">
+            <label htmlFor="order-reference" className="label">Order reference</label>
+            <TouchInput id="order-reference" keyboardLabel="Order reference keyboard" maxLength={120} required
+              className="input font-mono" value={order} onValueChange={setOrder} disabled={busy} />
+          </div>
+          <button className="btn btn-primary" disabled={!schematic || !order.trim() || busy} onPointerDown={keepTouchInputFocus}>
+            {busy ? <Loader2 className="animate-spin" /> : <Play size={20} />} Start order
+          </button>
+        </form>
+      </Modal>}
     </div>
   );
 }
 
+function OrderReady({ run }: { run: RunSnapshot }) {
+  const recipe = useRunDesign(run);
+  return <div className="space-y-4 p-5">
+    <OrderControls key={run.order_id} run={run} />
+    {recipe && <section className="card p-4">
+      <h2 className="font-semibold">DUT connection schematic</h2>
+      <Diagram recipe={recipe} height="clamp(210px, 46dvh, 440px)" />
+    </section>}
+  </div>;
+}
+
 /* ─────────────────────────── 2. confirm + live progress + result ─────────────────────────── */
 
-function Live({ run }: { run: RunSnapshot }) {
-  const bench = useStore((s) => s.bench);
+function useRunDesign(run: RunSnapshot) {
   const [recipe, setRecipe] = useState<Recipe | null>(null);
   const tid = run.recipe?.transformer_id;
   useEffect(() => {
-    if (tid) api.get<Recipe>(`/api/recipes/${tid}`).then(setRecipe).catch(() => setRecipe(null));
-  }, [tid]);
+    if (!tid) return;
+    let current = true;
+    api.get<Recipe>("/api/run/design")
+      .then((r) => { if (current) setRecipe(r); })
+      .catch(() => { if (current) setRecipe(null); });
+    return () => { current = false; };
+  }, [tid, run.recipe?.revision, run.order_id]);
+  return recipe;
+}
+
+function Live({ run }: { run: RunSnapshot }) {
+  const bench = useStore((s) => s.bench);
+  const recipe = useRunDesign(run);
 
   const done = run.steps.filter((s) => s.status === "pass" || s.status === "fail").length;
   const cur = run.steps[run.current];
@@ -150,7 +177,9 @@ function Live({ run }: { run: RunSnapshot }) {
 
   return (
     <div className="h-full flex flex-col gap-4 p-5">
-      {run.state === "done" ? <Verdict run={run} /> : <Header run={run} done={done} />}
+      {run.state === "done" ? <Verdict key={run.started_at ?? run.serial} run={run} /> : <Header run={run} done={done} />}
+      {run.state === "done" && run.order_id &&
+        <OrderControls key={run.result_id ?? run.serial} run={run} />}
 
       <div className="flex-1 min-h-0 flex gap-4">
         <section className="flex-1 min-w-0 card overflow-hidden flex flex-col">
@@ -180,7 +209,7 @@ function Header({ run, done }: { run: RunSnapshot; done: number }) {
   return (
     <div className="card p-5 flex items-center gap-6">
       <div className="min-w-0">
-        <div className="text-sm text-slate-500 font-semibold">{run.recipe?.name}</div>
+        <div className="text-sm text-slate-500 font-semibold">{run.recipe?.name}{run.order_ref && ` · Order ${run.order_ref}`}</div>
         <div className="text-3xl font-black font-mono">{run.serial}</div>
       </div>
       <div className="flex-1">
@@ -209,7 +238,18 @@ function Verdict({ run }: { run: RunSnapshot }) {
     ABORTED: { bg: "bg-amber-500", icon: <AlertTriangle size={64} />, title: "STOPPED" },
     ERROR: { bg: "bg-fail-700", icon: <AlertTriangle size={64} />, title: "NOT TESTED" },
   }[run.verdict ?? "ERROR"];
-  const next = () => serial.trim() && api.post("/api/run/next", { serial }).catch(reportError);
+  const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const scan = useRef<string>();
+  const next = async () => {
+    if (!serial.trim() || !run.result_id || submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    try {
+      scan.current ??= crypto.randomUUID();
+      useStore.setState({ run: await api.post<RunSnapshot>("/api/run/next", { serial, scan_id: scan.current }) });
+    } catch (e) { reportError(e); } finally { submitting.current = false; setBusy(false); }
+  };
 
   return (
     <div className={`${style.bg} text-white rounded-2xl p-5 flex items-center gap-6 shadow-lg`}>
@@ -223,12 +263,16 @@ function Verdict({ run }: { run: RunSnapshot }) {
           {run.applied_voltage != null && ` · input ${run.applied_voltage} V`}
         </div>
       </div>
-      <div className="flex-1" />
+      {!run.order_id && <div className="flex-1" />}
+      {!run.order_id &&
       <div className="flex flex-col gap-2 w-[360px] shrink-0">
         <div className="flex gap-2">
-          <input autoFocus className="input h-14 text-xl font-mono text-slate-800" placeholder="Next serial"
-                 value={serial} onChange={(e) => setSerial(e.target.value)} onKeyDown={(e) => e.key === "Enter" && next()} />
-          <button className="btn btn-lg bg-white text-slate-800 border-white" disabled={!serial.trim()} onClick={next}>
+          <TouchInput id="next-serial" keyboardLabel="Next serial number keypad" aria-label="Next serial number"
+            manualKeypad maxLength={120} autoFocus className="input h-14 min-w-0 text-xl font-mono text-slate-800" placeholder="Next serial"
+            value={serial} disabled={!run.result_id} onValueChange={(value) => { scan.current = undefined; setSerial(value); }}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.repeat) { e.preventDefault(); next(); } }} />
+          <button className="btn btn-lg bg-white text-slate-800 border-white" disabled={!serial.trim() || busy || !run.result_id}
+            onPointerDown={keepTouchInputFocus} onClick={next}>
             <SkipForward /> Next
           </button>
         </div>
@@ -240,7 +284,7 @@ function Verdict({ run }: { run: RunSnapshot }) {
             Finish
           </button>
         </div>
-      </div>
+      </div>}
     </div>
   );
 }

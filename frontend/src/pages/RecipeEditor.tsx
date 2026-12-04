@@ -7,7 +7,9 @@ import {
 import { api, reportError } from "../api";
 import { useStore } from "../store";
 import Diagram from "../components/Diagram";
+import TouchInput, { keepTouchInputFocus } from "../components/TouchInput";
 import { Field, IssueList, NumberInput, Toggle } from "../components/ui";
+import { statusLabel } from "./RecipesPage";
 import type { Issue, Recipe, RecipeSummary, Step, Tap, Winding } from "../types";
 
 const TABS = ["Details", "Windings", "Relays", "Test steps", "Review"] as const;
@@ -36,6 +38,13 @@ export default function RecipeEditor() {
   const navigate = useNavigate();
   const toast = useStore((s) => s.toast);
   const isNew = id === "new";
+  const user = useStore((s) => s.user);
+  const canEdit = user?.role === "engineer" || user?.role === "admin";
+  const canReview = user?.role === "quality" || user?.role === "admin";
+  const [design, setDesign] = useState<RecipeSummary>();
+  const [comment, setComment] = useState("");
+  const readOnly = !canEdit || design?.status === "review";
+
 
   const [recipe, setRecipe] = useState<Recipe | null>(null);
   const [tab, setTab] = useState<Tab>("Details");
@@ -51,7 +60,12 @@ export default function RecipeEditor() {
   useEffect(() => {
     const from = params.get("from");
     if (!isNew) {
-      api.get<Recipe>(`/api/recipes/${id}`).then(setRecipe).catch((e) => { reportError(e); navigate("/recipes"); });
+      api.get<RecipeSummary[]>("/api/recipes").then(async (entries) => {
+        const current = entries.find((entry) => entry.transformer_id === id);
+        if (!current) throw new Error("Design not found");
+        setRecipe(await api.get<Recipe>(`/api/recipes/${id}?revision=${current.revision}`));
+        setDesign(current);
+      }).catch((e) => { reportError(e); navigate("/recipes"); });
     } else if (from) {
       api.get<Recipe>(`/api/recipes/${from}`).then((r) => {
         setRecipe({ ...r, name: `${r.name} (copy)`, transformer_id: `${r.transformer_id}_copy` });
@@ -107,20 +121,17 @@ export default function RecipeEditor() {
   };
 
   const save = async () => {
-    if (!recipe) return;
+    if (!recipe || readOnly) return;
     let r = recipe;
     if (topoVersion.current !== rulesVersion.current && r.auto_matrix.energize_winding) {
       r = (await regenerate(r, true)) ?? r;
     }
     if (!r.transformer_id) { toast("Give the transformer a name first", "error"); setTab("Details"); return; }
-    if (isNew) {
-      const existing = await api.get<RecipeSummary[]>("/api/recipes").catch(() => []);
-      if (existing.some((x) => x.transformer_id === r.transformer_id) &&
-          !window.confirm(`A transformer with ID "${r.transformer_id}" exists. Replace it?`)) return;
-    }
     setSaving(true);
     try {
-      const res = await api.put<{ recipe: Recipe; issues: Issue[] }>(`/api/recipes/${r.transformer_id}`, r);
+      const base = design ? `?base=${design.revision}` : "";
+      const res = await api.put<{ recipe: Recipe; revision: number; issues: Issue[] }>(`/api/recipes/${r.transformer_id}${base}`, r);
+      if (design) setDesign({ ...design, revision: res.revision, status: "draft", author: user?.id ?? "", reviewer: null, comment: "" });
       setDirty(false);
       const errors = res.issues.filter((i) => i.level === "error").length;
       toast(errors ? `Saved — ${errors} problem(s) must be fixed before testing` : "Saved", errors ? "error" : "success");
@@ -132,6 +143,16 @@ export default function RecipeEditor() {
     }
   };
 
+  const review = async (action: "submit" | "approve" | "return") => {
+    if (!design || dirty) return;
+    setSaving(true);
+    try {
+      await api.post(`/api/recipes/${id}/${design.revision}/review`, { action, comment });
+      navigate("/recipes");
+    } catch (e) { reportError(e); } finally { setSaving(false); }
+  };
+
+  if (isNew && !canEdit) return <div className="p-5">Only Engineers and Administrators can create designs.</div>;
   if (!recipe) return <div className="p-10 text-slate-500 flex gap-2"><Loader2 className="animate-spin" /> Loading…</div>;
 
   const errors = issues.filter((i) => i.level === "error");
@@ -146,7 +167,7 @@ export default function RecipeEditor() {
         </button>
         <div className="min-w-0">
           <div className="text-xl font-bold truncate">{recipe.name || "New transformer"}</div>
-          <div className="text-xs font-mono text-slate-400">{recipe.transformer_id || "—"}{dirty && " · unsaved changes"}</div>
+          <div className="text-xs font-mono text-slate-400">{recipe.transformer_id || "—"}{design && ` · Rev ${design.revision} · ${statusLabel[design.status]}`}{dirty && " · unsaved changes"}</div>
         </div>
         <div className="flex gap-1 mx-auto">
           {TABS.map((t, i) => (
@@ -160,18 +181,31 @@ export default function RecipeEditor() {
             : <span className="text-pass-600 flex items-center gap-1"><CheckCircle2 size={14} />OK</span>}
           {warnings.length > 0 && <span className="text-amber-600 flex items-center gap-1 ml-1"><AlertTriangle size={14} />{warnings.length}</span>}
         </button>
-        <button className="btn btn-primary" onClick={save} disabled={saving}>
+        {!readOnly && <button className="btn btn-primary" onClick={save} disabled={saving}>
           {saving ? <Loader2 className="animate-spin" size={18} /> : <Save size={18} />} Save
-        </button>
+        </button>}
       </div>
+      {design && <div className="bg-white border-b px-5 py-3 flex flex-wrap items-center gap-3">
+        <span>Author: {design.author}{design.reviewer && ` · Reviewed by ${design.reviewer}`}</span>
+        {design.comment && <span className="text-slate-600">{design.comment}</span>}
+        {canEdit && design.status === "draft" && <button className="btn btn-primary" disabled={dirty || saving || !!errors.length} onClick={() => review("submit")}>Submit to Quality</button>}
+        {canReview && design.status === "review" && design.author !== user?.id && <>
+          <TouchInput className="input" containerClassName="flex-1 min-w-40" value={comment} onValueChange={setComment}
+            placeholder="Review comments" aria-label="Review comments" keyboardLabel="Review comments keyboard" maxLength={1000} />
+          <button className="btn" disabled={saving || !comment.trim()} onPointerDown={keepTouchInputFocus} onClick={() => review("return")}>Return to Engineering</button>
+          <button className="btn btn-primary" disabled={saving || !!errors.length} onPointerDown={keepTouchInputFocus} onClick={() => review("approve")}>Approve revision</button>
+        </>}
+      </div>}
 
       <div className="flex-1 min-h-0 flex">
         <div className="flex-1 min-w-0 overflow-auto p-5">
+          <fieldset disabled={readOnly} className="min-w-0">
           {tab === "Details" && <DetailsTab recipe={recipe} update={update} isNew={isNew} idTouched={idTouched} setIdTouched={setIdTouched} />}
           {tab === "Windings" && <WindingsTab recipe={recipe} update={update} />}
           {tab === "Relays" && <RelaysTab recipe={recipe} update={update} setRecipe={(r) => { setRecipe(r); setDirty(true); }} />}
           {tab === "Test steps" && <StepsTab recipe={recipe} update={update} steps={steps} onRegenerate={() => regenerate(recipe)} />}
           {tab === "Review" && <ReviewTab recipe={recipe} issues={issues} steps={steps} onSave={save} saving={saving} />}
+          </fieldset>
         </div>
         <aside className="w-[42%] max-w-[620px] shrink-0 border-l border-slate-200 bg-white p-3 flex flex-col">
           <div className="label px-2">Live diagram</div>
@@ -207,15 +241,16 @@ function DetailsTab({ recipe, update, isNew, idTouched, setIdTouched }: {
       <Section title="Transformer">
         <div className="grid grid-cols-2 gap-4">
           <Field label="Name" className="col-span-2">
-            <input className="input" value={recipe.name} autoFocus={isNew}
-                   onChange={(e) => update((d) => { d.name = e.target.value; if (isNew && !idTouched) d.transformer_id = slugify(e.target.value); })} />
+            <TouchInput className="input" value={recipe.name} autoFocus={isNew} keyboardLabel="Transformer name keyboard"
+              onValueChange={(value) => update((d) => { d.name = value; if (isNew && !idTouched) d.transformer_id = slugify(value); })} />
           </Field>
           <Field label="ID (file name)" hint={isNew ? "Lower-case letters, digits, - and _" : "Fixed once saved"}>
-            <input className="input font-mono" value={recipe.transformer_id} disabled={!isNew}
-                   onChange={(e) => { setIdTouched(true); update((d) => { d.transformer_id = e.target.value.toLowerCase(); }); }} />
+            <TouchInput className="input font-mono" value={recipe.transformer_id} disabled={!isNew} keyboardLabel="Transformer ID keyboard"
+              onValueChange={(value) => { setIdTouched(true); update((d) => { d.transformer_id = value.toLowerCase(); }); }} />
           </Field>
           <Field label="Type / part number">
-            <input className="input" value={recipe.type} onChange={(e) => update((d) => { d.type = e.target.value; })} />
+            <TouchInput className="input" value={recipe.type} keyboardLabel="Part number keyboard"
+              onValueChange={(value) => update((d) => { d.type = value; })} />
           </Field>
           <Field label="Rated power (VA)">
             <NumberInput value={recipe.rated_power_va} onChange={(v) => update((d) => { d.rated_power_va = v; })} />
@@ -224,7 +259,8 @@ function DetailsTab({ recipe, update, isNew, idTouched, setIdTouched }: {
             <NumberInput value={recipe.rated_frequency_hz} onChange={(v) => update((d) => { d.rated_frequency_hz = v; })} />
           </Field>
           <Field label="Notes" className="col-span-2">
-            <textarea className="input h-20 py-2" value={recipe.notes} onChange={(e) => update((d) => { d.notes = e.target.value; })} />
+            <TouchInput multiline className="input h-20 py-2" value={recipe.notes} keyboardLabel="Notes keyboard"
+              onValueChange={(value) => update((d) => { d.notes = value; })} />
           </Field>
         </div>
       </Section>
@@ -289,9 +325,9 @@ function WindingCard({ side, index, w, recipe, update }: { side: "primary" | "se
     <div className={`rounded-xl border-2 p-4 ${energized ? "border-amber-400 bg-amber-50/50" : "border-slate-200"}`}>
       <div className="flex items-end gap-3">
         <Field label="Name" className="w-24">
-          <input className="input font-bold" value={w.id}
-                 onChange={(e) => edit((wd, d) => {
-                   const v = e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "");
+          <TouchInput className="input font-bold" value={w.id} keyboardLabel="Winding name keyboard"
+                 onValueChange={(value) => edit((wd, d) => {
+                   const v = value.toUpperCase().replace(/[^A-Z0-9_]/g, "");
                    if (d.auto_matrix.energize_winding === wd.id) d.auto_matrix.energize_winding = v;
                    wd.id = v;
                  })} />
@@ -318,10 +354,13 @@ function WindingCard({ side, index, w, recipe, update }: { side: "primary" | "se
         <div className="space-y-2">
           {w.taps.map((t, ti) => (
             <div key={ti} className="flex items-center gap-2">
-              <input className="input input-sm w-32" placeholder="Label" value={t.label}
-                     onChange={(e) => edit((wd) => { wd.taps[ti].label = e.target.value; })} />
-              <NumberInput className="input input-sm w-28" placeholder="Volts" value={t.voltage}
-                           onChange={(v) => edit((wd) => { wd.taps[ti].voltage = v; })} />
+              <TouchInput className="input input-sm" containerClassName="w-32 shrink-0" placeholder="Label"
+                aria-label="Tap label" keyboardLabel="Tap label keyboard" value={t.label}
+                onValueChange={(value) => edit((wd) => { wd.taps[ti].label = value; })} />
+              <div className="w-28 shrink-0">
+                <NumberInput className="input input-sm" keyboardLabel="Tap voltage keypad" placeholder="Volts" value={t.voltage}
+                  onChange={(v) => edit((wd) => { wd.taps[ti].voltage = v; })} />
+              </div>
               <span className="text-xs text-slate-400">V from start</span>
               {energized && (
                 <label className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 ml-2">

@@ -1,57 +1,44 @@
-"""Settings (PIN-protected writes) and service unlock."""
+"""Maintenance settings and station shutdown."""
 from __future__ import annotations
 
+import logging
 import os
+import signal
 import subprocess
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 
-from dtect.api.deps import require_pin, runner
-from dtect.config import Settings, load_settings, save_settings
-from dtect.engine.runner import RunError, TestRunner
+from dtect.api.deps import local_bench, runner, service_user
+from dtect.config import Settings, load_settings, save_settings, simulator_forced
+from dtect.engine.runner import TestRunner
+from dtect.storage import workflow
 
 router = APIRouter(prefix="/api", tags=["settings"])
+log = logging.getLogger(__name__)
 
 
-class PinBody(BaseModel):
-    pin: str
-
-
-def _public(s: Settings) -> dict:
-    d = s.model_dump()
-    d["service_pin"] = ""          # never sent to the browser
-    return d
-
-
-@router.get("/settings")
+@router.get("/settings", dependencies=[Depends(service_user)])
 def get_settings():
-    return _public(load_settings())
+    return load_settings()
 
 
-@router.put("/settings", dependencies=[Depends(require_pin)])
-def put_settings(new: Settings, request: Request, r: TestRunner = Depends(runner)):
-    if r.state == "running":
-        raise RunError("Settings cannot change while a test is running")
-    old = load_settings()
-    if not new.service_pin:
-        new.service_pin = old.service_pin
-    hardware_changed = (new.hardware != old.hardware or new.meters != old.meters
-                        or new.supply.mode != old.supply.mode)
-    save_settings(new)
-    bench = request.app.state.bench
-    if hardware_changed:
-        bench.restart(new)        # reopen ports/meters with the new settings
-    else:
-        bench.settings = new
-    return _public(new)
-
-
-@router.post("/service/unlock")
-def unlock(body: PinBody):
-    if body.pin != load_settings().service_pin:
-        raise HTTPException(403, "Wrong PIN")
-    return {"ok": True}
+@router.put("/settings", dependencies=[Depends(local_bench)])
+def put_settings(new: Settings, request: Request, r: TestRunner = Depends(runner),
+                 user=Depends(service_user)):
+    if simulator_forced() and not new.hardware.simulate:
+        raise HTTPException(409, "Restart without simulator mode to connect real hardware")
+    with r.station_idle():
+        old = load_settings()
+        hardware_changed = (new.hardware != old.hardware or new.meters != old.meters
+                            or new.supply.mode != old.supply.mode)
+        workflow.record(user["id"], "settings updated", new.station_name)
+        save_settings(new)
+        bench = request.app.state.bench
+        if hardware_changed:
+            bench.restart(new)
+        else:
+            bench.settings = new
+    return new
 
 
 # Raspberry Pi maintenance command (installed by deploy/pi/setup_pi.sh).
@@ -62,22 +49,43 @@ def kiosk_exit_available() -> bool:
     return os.path.isfile(DTECT_COMMAND)
 
 
-@router.post("/service/terminal", dependencies=[Depends(require_pin)])
-def exit_to_terminal(r: TestRunner = Depends(runner)):
-    """Leave the Pi kiosk and show the login prompt (a reboot returns to the kiosk)."""
-    if r.state == "running":
-        raise RunError("A test is running — stop it before leaving the kiosk")
+def _running_as_pi_service() -> bool:
+    with open("/proc/self/cgroup", encoding="utf-8") as groups:
+        return any(line.rstrip().endswith("/dtect.service") for line in groups)
+
+
+def _shut_down(terminal: subprocess.Popen | None = None) -> None:
+    if terminal is not None:
+        _, stderr = terminal.communicate()
+        if terminal.returncode:
+            log.error("Could not return to the Pi terminal: %s", stderr.decode(errors="replace").strip())
+    # Uvicorn runs bench shutdown on SIGTERM, which systemd treats as a clean exit.
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+@router.post("/service/terminal", dependencies=[Depends(local_bench)])
+def exit_to_terminal(background_tasks: BackgroundTasks, r: TestRunner = Depends(runner),
+                     user=Depends(service_user)):
+    """Stop D-TECT and return to the terminal on the Pi."""
     if not kiosk_exit_available():
         raise HTTPException(400, "Exit to terminal only works on the Raspberry Pi kiosk")
-    # Detached: the command stops the kiosk browser that sent this request.
-    proc = subprocess.Popen(["sudo", "-n", DTECT_COMMAND, "terminal"], start_new_session=True,
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    try:
-        code = proc.wait(timeout=0.5)       # a refused sudo fails at once
-    except subprocess.TimeoutExpired:
-        return {"ok": True}                 # still running = accepted
-    if code != 0:
-        err = proc.stderr.read().decode(errors="replace").strip() if proc.stderr else ""
-        raise HTTPException(500, f"Could not leave the kiosk: {err or f'exit code {code}'}. "
-                                 "Re-run: sudo bash deploy/pi/setup_pi.sh")
-    return {"ok": True}
+    with r.shutdown():
+        workflow.record(user["id"], "station shutdown", r.bench.settings.station_name)
+        if not _running_as_pi_service():
+            background_tasks.add_task(_shut_down)
+            return {"ok": True}
+
+        # Restore the login prompt before shutting down the service that launched this command.
+        proc = subprocess.Popen(["sudo", "-n", DTECT_COMMAND, "terminal"], start_new_session=True,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        try:
+            code = proc.wait(timeout=0.5)       # a refused sudo fails at once
+        except subprocess.TimeoutExpired:
+            background_tasks.add_task(_shut_down, proc)
+            return {"ok": True}
+        if code != 0:
+            err = proc.stderr.read().decode(errors="replace").strip() if proc.stderr else ""
+            raise HTTPException(500, f"Could not leave the kiosk: {err or f'exit code {code}'}. "
+                                     "Re-run: sudo bash deploy/pi/setup_pi.sh")
+        background_tasks.add_task(_shut_down)
+        return {"ok": True}

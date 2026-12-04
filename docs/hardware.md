@@ -46,15 +46,25 @@ avoids the controller freeze seen when all 40 relays were switched on together.
 
 Phase-detect input: **pin 3** (HIGH = in phase).
 
-## Input supply — 8-channel relay module
+## Input supply and indicators — 16-channel relay card
 
 Selects the tap of the 230 V → 115/230/300/400/500/600 V source transformer.
-The module is **active-LOW** (pin LOW = relay ON); one relay per level.
+The card is **active-LOW** (pin LOW = relay ON), with one relay per voltage level.
 
-| Level | 115 V | 230 V | 300 V | 400 V | 500 V | 600 V | spare | spare |
-|---|---|---|---|---|---|---|---|---|
-| Module input | IN1 | IN2 | IN3 | IN4 | IN5 | IN6 | IN7 | IN8 |
-| Mega pin | D38 | D40 | D42 | D44 | D46 | D48 | D50 | D52 |
+| Level | 115 V | 230 V | 300 V | 400 V | 500 V | 600 V |
+|---|---|---|---|---|---|---|
+| Mega pin | D38 | D40 | D42 | D44 | D46 | D48 |
+
+| Indicator | Mega pin | When it lights |
+|---|---|---|
+| Energized | A8 | The Arduino has selected a supply relay |
+| Pass | A9 | D-TECT saved a passing result |
+| Fail | A10 | D-TECT saved a failing result |
+
+The Energized light reports the commanded relay state. Confirm physical voltage
+using the bench's voltage measurement and isolation procedures. Pass and Fail
+clear when the next test starts or the operator finishes the order. Controller
+reset and watchdog shutdown clear all three indicators.
 
 The firmware switches it (`SUPPLY_ENABLED = true`, details in
 [firmware-protocol.md](firmware-protocol.md#supply-table)). In the app, Settings ›

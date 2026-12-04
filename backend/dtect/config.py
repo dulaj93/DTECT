@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+from ipaddress import ip_network
 from pathlib import Path
 from typing import List, Optional
 
@@ -21,6 +22,10 @@ RECIPES_DIR = ROOT / "recipes"
 RESULTS_DIR = ROOT / "data" / "results"
 WEB_DIR = Path(__file__).resolve().parent / "web"
 SETTINGS_FILE = CONFIG_DIR / "settings.json"
+_http_lan_subnet = os.getenv("DTECT_HTTP_LAN_SUBNET")
+HTTP_LAN_SUBNET = ip_network(_http_lan_subnet) if _http_lan_subnet else None
+if HTTP_LAN_SUBNET is not None and not HTTP_LAN_SUBNET.is_private:
+    raise ValueError("DTECT_HTTP_LAN_SUBNET must identify a private network")
 
 
 class _Model(BaseModel):
@@ -61,7 +66,6 @@ class TestRunSettings(_Model):
 
 class Settings(_Model):
     station_name: str = "DTECT-1"
-    service_pin: str = "1234"
     hardware: HardwareSettings = Field(default_factory=HardwareSettings)
     meters: MeterSettings = Field(default_factory=MeterSettings)
     supply: SupplySettings = Field(default_factory=SupplySettings)
@@ -70,6 +74,10 @@ class Settings(_Model):
 
 _lock = threading.Lock()
 _settings: Optional[Settings] = None
+
+
+def simulator_forced() -> bool:
+    return os.getenv("DTECT_SIMULATE", "").lower() in ("1", "true", "yes")
 
 
 def load_settings() -> Settings:
@@ -81,7 +89,7 @@ def load_settings() -> Settings:
             else:
                 _settings = Settings()
                 _write(_settings)
-            if os.getenv("DTECT_SIMULATE", "").lower() in ("1", "true", "yes"):
+            if simulator_forced():
                 _settings.hardware.simulate = True
         return _settings
 

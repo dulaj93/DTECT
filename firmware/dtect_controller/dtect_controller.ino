@@ -11,7 +11,7 @@
 //   - ROUTE always opens everything first (break-before-make).
 //   - A and B routes are never on together.
 //   - At most ONE supply (input-voltage) relay is on, break-before-make.
-//   - Boot: all relays and supply OFF.
+//   - Boot: all relays, supply and indicators OFF.
 //   - Watchdog: no valid command for WATCHDOG_MS while anything is on
 //     -> everything OFF and "ERR WATCHDOG" is printed.
 // =============================================================================
@@ -20,7 +20,7 @@
 #include <string.h>
 #include <ctype.h>
 
-#define FW_ID "DTECT-CTRL v2"
+#define FW_ID "DTECT-CTRL v3"
 
 // -----------------------------------------------------------------------------
 // Measurement relay pin map (verified on the bench; copied from
@@ -90,31 +90,27 @@ const uint8_t B_GATE_1 = 35, B_GATE_2 = 36;
 const uint8_t B_MIN = 37, B_MAX = 40;
 
 // =============================================================================
-// SUPPLY (input-voltage) 8-channel relay module
+// SUPPLY and indicators on the active-LOW 16-channel relay card
 // -----------------------------------------------------------------------------
-// Selects one tap of the 230 V source transformer. Module IN1..IN8 are wired
-// to the even pins D38..D52 (the odd pins 39..53 drive RL33..RL40).
-// The module is active-LOW: pin LOW = relay ON, HIGH = OFF.
-// One relay per level; CH7/CH8 are spare and never switched on.
+// D38..D48 (even pins) select one tap of the supply transformer.
+// A8 follows the selected supply relay. A9 and A10 display the test result.
 // =============================================================================
 const bool SUPPLY_ENABLED = true;
-const bool SUPPLY_ACTIVE_LOW = true;  // IN low = relay ON
-
-// Module channel CH1..CH8 -> Mega pin
-const uint8_t SUPPLY_CH_PINS[8] = { 38, 40, 42, 44, 46, 48, 50, 52 };
-const uint8_t SUPPLY_CH_COUNT = 8;
+const uint8_t ENERGIZED_PIN = A8;
+const uint8_t PASS_PIN = A9;
+const uint8_t FAIL_PIN = A10;
 
 struct SupplyEntry {
   uint16_t volts;    // level as typed in "SUPPLY <level>"
-  uint8_t channel;   // module channel 1..8
+  uint8_t pin;
 };
 const SupplyEntry SUPPLY_TABLE[] = {
-  { 115, 1 },  // CH1 / D38
-  { 230, 2 },  // CH2 / D40
-  { 300, 3 },  // CH3 / D42
-  { 400, 4 },  // CH4 / D44
-  { 500, 5 },  // CH5 / D46
-  { 600, 6 },  // CH6 / D48
+  { 115, 38 },
+  { 230, 40 },
+  { 300, 42 },
+  { 400, 44 },
+  { 500, 46 },
+  { 600, 48 },
 };
 const uint8_t SUPPLY_LEVELS = sizeof(SUPPLY_TABLE) / sizeof(SUPPLY_TABLE[0]);
 // =============================================================================
@@ -134,9 +130,11 @@ const uint8_t PHASE_HIGH_PERCENT = 50;           // >= this share HIGH -> "1"
 
 // State
 enum RouteType : uint8_t { ROUTE_NONE, ROUTE_A, ROUTE_B };
+enum ResultLight : uint8_t { RESULT_NONE, RESULT_PASS, RESULT_FAIL };
 RouteType routeType = ROUTE_NONE;
 uint8_t routeA1 = 0, routeA2 = 0, routeB = 0;
 int8_t supplyIdx = -1;  // index into SUPPLY_TABLE, -1 = OFF
+ResultLight lastResult = RESULT_NONE;
 unsigned long lastCmdMs = 0;
 
 // Line buffer (no String / heap use)
@@ -160,24 +158,33 @@ void openAllRelays() {
   routeA1 = routeA2 = routeB = 0;
 }
 
-void supplyChWrite(uint8_t chIdx, bool on) {
-  bool level = (on != SUPPLY_ACTIVE_LOW);  // active-low: ON -> LOW
-  digitalWrite(SUPPLY_CH_PINS[chIdx], level ? HIGH : LOW);
+void cardWrite(uint8_t pin, bool on) {
+  digitalWrite(pin, on ? LOW : HIGH);
+}
+
+void showResult(ResultLight result) {
+  cardWrite(PASS_PIN, false);
+  cardWrite(FAIL_PIN, false);
+  if (result == RESULT_PASS) cardWrite(PASS_PIN, true);
+  if (result == RESULT_FAIL) cardWrite(FAIL_PIN, true);
+  lastResult = result;
 }
 
 void supplyAllOff() {
-  for (uint8_t i = 0; i < SUPPLY_CH_COUNT; i++) {
-    supplyChWrite(i, false);
+  for (uint8_t i = 0; i < SUPPLY_LEVELS; i++) {
+    cardWrite(SUPPLY_TABLE[i].pin, false);
   }
+  cardWrite(ENERGIZED_PIN, false);
   supplyIdx = -1;
 }
 
 void allOff() {
   openAllRelays();
   supplyAllOff();
+  showResult(RESULT_NONE);
 }
 
-bool anythingOn() {
+bool testOutputsOn() {
   return routeType != ROUTE_NONE || supplyIdx >= 0;
 }
 
@@ -316,21 +323,40 @@ bool cmdSupply() {
     Serial.println(F("ERR BAD_LEVEL"));
     return false;
   }
-  uint8_t ch = SUPPLY_TABLE[idx].channel;
-  if (ch < 1 || ch > SUPPLY_CH_COUNT) {
-    Serial.println(F("ERR SUPPLY_TABLE"));
-    return false;
-  }
-
   // Re-selecting the active level leaves it on (no dropout / re-inrush).
   if (idx != supplyIdx) {
     supplyAllOff();
     delay(SUPPLY_GAP_MS);
-    supplyChWrite(ch - 1, true);
+    cardWrite(SUPPLY_TABLE[idx].pin, true);
     supplyIdx = idx;
+    cardWrite(ENERGIZED_PIN, true);
   }
   Serial.print(F("OK SUPPLY "));
   Serial.println(SUPPLY_TABLE[idx].volts);
+  return true;
+}
+
+bool cmdResult() {
+  char *t = nextTok();
+  if (t == NULL || nextTok() != NULL) {
+    Serial.println(F("ERR BAD_ARGS"));
+    return false;
+  }
+  ResultLight result;
+  if (strcmp(t, "NONE") == 0) result = RESULT_NONE;
+  else if (strcmp(t, "PASS") == 0) result = RESULT_PASS;
+  else if (strcmp(t, "FAIL") == 0) result = RESULT_FAIL;
+  else {
+    Serial.println(F("ERR BAD_RESULT"));
+    return false;
+  }
+  if (result != RESULT_NONE && testOutputsOn()) {
+    Serial.println(F("ERR OUTPUTS_ACTIVE"));
+    return false;
+  }
+  if (result != lastResult) showResult(result);
+  Serial.print(F("OK RESULT "));
+  Serial.println(t);
   return true;
 }
 
@@ -381,7 +407,11 @@ bool cmdStatus() {
   Serial.print(F(" phase="));
   Serial.print(digitalRead(PH_Test) == HIGH ? 1 : 0);
   Serial.print(F(" wd="));
-  Serial.println(wd);
+  Serial.print(wd);
+  Serial.print(F(" result="));
+  if (lastResult == RESULT_PASS) Serial.println(F("PASS"));
+  else if (lastResult == RESULT_FAIL) Serial.println(F("FAIL"));
+  else Serial.println(F("NONE"));
   return true;
 }
 
@@ -404,6 +434,7 @@ void handleLine(char *line) {
   else if (strcmp(cmd, "OPEN") == 0)   valid = cmdOpen();
   else if (strcmp(cmd, "ROUTE") == 0)  valid = cmdRoute();
   else if (strcmp(cmd, "SUPPLY") == 0) valid = cmdSupply();
+  else if (strcmp(cmd, "RESULT") == 0) valid = cmdResult();
   else if (strcmp(cmd, "PHASE") == 0)  valid = cmdPhase();
   else if (strcmp(cmd, "STATUS") == 0) valid = cmdStatus();
   else {
@@ -435,7 +466,7 @@ void pollSerial() {
 }
 
 void checkWatchdog() {
-  if (anythingOn() && (millis() - lastCmdMs) >= WATCHDOG_MS) {
+  if ((testOutputsOn() || lastResult != RESULT_NONE) && (millis() - lastCmdMs) >= WATCHDOG_MS) {
     allOff();
     Serial.println(F("ERR WATCHDOG"));
   }
@@ -448,11 +479,15 @@ void setup() {
     digitalWrite(RELAY_PINS[i], LOW);
     pinMode(RELAY_PINS[i], OUTPUT);
   }
-  // Supply module: latch the OFF level before switching to OUTPUT, so an
-  // active-low module never sees a LOW pulse at boot.
-  for (uint8_t i = 0; i < SUPPLY_CH_COUNT; i++) {
-    supplyChWrite(i, false);
-    pinMode(SUPPLY_CH_PINS[i], OUTPUT);
+  // Latch the active-low card's OFF level before configuring its outputs.
+  for (uint8_t i = 0; i < SUPPLY_LEVELS; i++) {
+    cardWrite(SUPPLY_TABLE[i].pin, false);
+    pinMode(SUPPLY_TABLE[i].pin, OUTPUT);
+  }
+  const uint8_t indicatorPins[] = { ENERGIZED_PIN, PASS_PIN, FAIL_PIN };
+  for (uint8_t pin : indicatorPins) {
+    cardWrite(pin, false);
+    pinMode(pin, OUTPUT);
   }
   allOff();
 

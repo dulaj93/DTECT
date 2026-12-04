@@ -1,14 +1,15 @@
 """
-Relay controller (Arduino Mega, firmware dtect_controller v2) over USB serial.
+Relay controller (Arduino Mega) over USB serial.
 
 Protocol — one line per command, every reply is one line starting OK or ERR
 (see docs/firmware-protocol.md):
 
-    PING                -> OK DTECT-CTRL v2
+    PING                -> OK DTECT-CTRL v3
     ROUTE A <a1> <a2>   -> OK ROUTE A a1 a2     (firmware adds gates 33/34)
     ROUTE B <b>         -> OK ROUTE B b         (firmware adds gates 35/36)
     OPEN                -> OK OPEN
     SUPPLY <level|OFF>  -> OK SUPPLY ...        (ERR SUPPLY_NOT_CONFIGURED until set up)
+    RESULT <NONE|PASS|FAIL> -> OK RESULT ...    (firmware v3)
     PHASE               -> OK PHASE 1|0 <% HIGH over 100 ms>
     STATUS              -> OK STATUS route=.. supply=.. phase=.. wd=..
 
@@ -195,6 +196,12 @@ class SerialRelayBoard:
 
     def supply(self, level: Optional[int]) -> None:
         self.command(f"SUPPLY {level}" if level else "SUPPLY OFF")
+
+    def set_result_indicator(self, verdict: str | None) -> None:
+        if self.ident == "DTECT-CTRL v3":
+            command = f"RESULT {verdict or 'NONE'}"
+            if self.command(command) != f"OK {command}":
+                raise BoardError("Controller did not confirm the result indicator")
 
     def phase_percent(self) -> Optional[float]:
         """Share of HIGH samples (0–100) on the phase input over one 100 ms PHASE window."""

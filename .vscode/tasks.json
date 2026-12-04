@@ -23,7 +23,7 @@
       "label": "D-TECT: frontend dev server (hot reload)",
       "detail": "UI on http://localhost:5173 - start the app (F5) too",
       "type": "shell",
-      "command": "npm run dev -- --host",
+      "command": "npm run dev",
       "options": { "cwd": "${workspaceFolder}/frontend" },
       "isBackground": true,
       "problemMatcher": []

@@ -1,25 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { Activity, Gauge, LockOpen, PlugZap, Power, SquareTerminal, Terminal, ToggleRight, Zap } from "lucide-react";
+import { Activity, Gauge, PlugZap, Power, SquareTerminal, Terminal, ToggleRight, Zap } from "lucide-react";
 import { api, reportError } from "../api";
 import { useStore } from "../store";
-import ServiceLock from "../components/ServiceLock";
 import { fmtV } from "../components/ui";
 import type { BenchStatus, MeterStatus } from "../types";
 
 const TABS = ["Relays", "Input supply", "Meters", "Console"] as const;
 
 export default function ServicePage() {
-  return <ServiceLock title="Service"><Service /></ServiceLock>;
-}
-
-function Service() {
   const [tab, setTab] = useState<(typeof TABS)[number]>("Relays");
-  const setPin = useStore((s) => s.setPin);
   const kioskExit = useStore((s) => s.meta?.kiosk_exit);
   const toast = useStore((s) => s.toast);
   const exitToTerminal = () => {
-    if (!window.confirm("Leave the kiosk and show the Raspberry Pi login prompt?\n\nRestart the Pi (or type: dtect kiosk) to come back.")) return;
-    api.post("/api/service/terminal").then(() => toast("Leaving the kiosk…")).catch(reportError);
+    if (!window.confirm("Stop D-TECT and return to the terminal?")) return;
+    api.post("/api/service/terminal").then(() => toast("Stopping D-TECT…")).catch(reportError);
   };
   return (
     <div className="p-5 max-w-6xl mx-auto">
@@ -30,7 +24,6 @@ function Service() {
         </div>
         <div className="flex-1" />
         {kioskExit && <button className="btn btn-sm" onClick={exitToTerminal}><SquareTerminal size={16} /> Exit to terminal</button>}
-        <button className="btn btn-sm" onClick={() => setPin("")}><LockOpen size={16} /> Lock</button>
       </div>
       {tab === "Relays" && <Relays />}
       {tab === "Input supply" && <Supply />}
