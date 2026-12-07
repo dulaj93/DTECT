@@ -270,6 +270,55 @@ def test_exit_to_terminal_shuts_down_backend(client, monkeypatch, managed):
         shutdown.assert_called_once_with()
 
 
+def test_pi_poweroff_requires_local_operator_and_idle_bench(client, monkeypatch):
+    from dtect.api import settings as settings_api
+
+    runner = client.app.state.runner
+    command = Mock()
+    monkeypatch.setattr(settings_api, "kiosk_exit_available", lambda: True)
+    monkeypatch.setattr(settings_api.subprocess, "run", command)
+    monkeypatch.setattr(runner, "_closing", False)
+    remote = TestClient(app, base_url="https://dtect.test", client=("192.0.2.10", 50000))
+    url = "/api/station/poweroff"
+
+    sign_in(remote, "op")
+    assert remote.post(url).status_code == 403
+    sign_in(client, "engineer")
+    assert client.post(url).status_code == 403
+    sign_in(client, "op")
+    with monkeypatch.context() as busy:
+        busy.setattr(runner, "scan_permit", "pending-scan")
+        assert client.post(url).status_code == 400
+    command.assert_not_called()
+
+    sign_in(client, "op")
+    assert client.post(url).json() == {"ok": True}
+    assert command.call_args.args[0] == ["sudo", "-n", settings_api.DTECT_COMMAND, "poweroff"]
+    assert runner._closing
+    assert client.post(url).status_code == 400
+    command.assert_called_once()
+    sign_in(client, "admin")
+
+
+def test_pi_poweroff_command_failure_releases_station(client, monkeypatch, caplog):
+    from dtect.api import settings as settings_api
+
+    runner = client.app.state.runner
+    command = Mock(side_effect=subprocess.CalledProcessError(
+        1, "dtect poweroff", output="dtect status  what is running", stderr="",
+    ))
+    monkeypatch.setattr(settings_api, "kiosk_exit_available", lambda: True)
+    monkeypatch.setattr(settings_api.subprocess, "run", command)
+    monkeypatch.setattr(runner, "_closing", False)
+
+    sign_in(client, "admin")
+    response = client.post("/api/station/poweroff")
+    assert response.status_code == 500
+    assert "Could not schedule" in response.json()["detail"]
+    assert "Shutdown command output: dtect status" in caplog.text
+    assert not runner._closing
+
+
 def _scripted_run(client, monkeypatch, outcomes):
     """Run test_230 with each check's pass/fail taken from `outcomes` (step by step)."""
     save_test_recipe(client)

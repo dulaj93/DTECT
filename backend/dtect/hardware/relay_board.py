@@ -4,7 +4,9 @@ Relay controller (Arduino Mega) over USB serial.
 Protocol — one line per command, every reply is one line starting OK or ERR
 (see docs/firmware-protocol.md):
 
-    PING                -> OK DTECT-CTRL v3
+    PING                -> OK DTECT-CTRL v5
+    STARTUP             -> OK STARTUP          (A15 on v4; A14 and A15 on v5)
+    POWERDOWN           -> OK POWERDOWN        (de-energizes A14 and test outputs on v5)
     ROUTE A <a1> <a2>   -> OK ROUTE A a1 a2     (firmware adds gates 33/34)
     ROUTE B <b>         -> OK ROUTE B b         (firmware adds gates 35/36)
     OPEN                -> OK OPEN
@@ -39,6 +41,8 @@ except ImportError:  # pragma: no cover
 
 ARDUINO_VIDS = {0x2341, 0x2A03, 0x1A86, 0x0403, 0x10C4}   # Arduino, clones (CH340, FTDI, CP210x)
 IDENT = "DTECT-CTRL"
+STARTUP_FIRMWARE = "DTECT-CTRL v4"
+SYSTEM_RELAY_FIRMWARE = "DTECT-CTRL v5"
 
 
 class BoardError(RuntimeError):
@@ -104,7 +108,14 @@ class SerialRelayBoard:
                 reply = self.command("PING")
                 if IDENT not in reply:
                     raise BoardError(f"{dev} answered '{reply}', not the D-TECT controller")
-                self.ident = reply[3:].strip()
+                ident = reply[3:].strip()
+                if ident in (STARTUP_FIRMWARE, SYSTEM_RELAY_FIRMWARE):
+                    self.enable_startup_relays()
+                else:
+                    message = f"{ident}: relay 16 on A15 requires {STARTUP_FIRMWARE} firmware"
+                    self.log.add("sys", message)
+                    log.warning("%s", message)
+                self.ident = ident
                 self.port = dev
                 log.info("Relay controller on %s: %s", dev, self.ident)
                 return True
@@ -198,10 +209,21 @@ class SerialRelayBoard:
         self.command(f"SUPPLY {level}" if level else "SUPPLY OFF")
 
     def set_result_indicator(self, verdict: str | None) -> None:
-        if self.ident == "DTECT-CTRL v3":
+        if self.ident in ("DTECT-CTRL v3", STARTUP_FIRMWARE, SYSTEM_RELAY_FIRMWARE):
             command = f"RESULT {verdict or 'NONE'}"
             if self.command(command) != f"OK {command}":
                 raise BoardError("Controller did not confirm the result indicator")
+
+    def enable_startup_relays(self) -> None:
+        if self.command("STARTUP") != "OK STARTUP":
+            raise BoardError("Controller did not confirm startup relay activation")
+
+    def disable_system_relay(self) -> bool:
+        if self.ident != SYSTEM_RELAY_FIRMWARE:
+            return False
+        if self.command("POWERDOWN") != "OK POWERDOWN":
+            raise BoardError("Controller did not confirm that relay A14 is off")
+        return True
 
     def phase_percent(self) -> Optional[float]:
         """Share of HIGH samples (0–100) on the phase input over one 100 ms PHASE window."""

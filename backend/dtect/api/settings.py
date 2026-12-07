@@ -8,7 +8,7 @@ import subprocess
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 
-from dtect.api.deps import local_bench, runner, service_user
+from dtect.api.deps import local_bench, runner, service_user, station_power_user
 from dtect.config import Settings, load_settings, save_settings, simulator_forced
 from dtect.engine.runner import TestRunner
 from dtect.storage import workflow
@@ -89,3 +89,24 @@ def exit_to_terminal(background_tasks: BackgroundTasks, r: TestRunner = Depends(
                                      "Re-run: sudo bash deploy/pi/setup_pi.sh")
         background_tasks.add_task(_shut_down)
         return {"ok": True}
+
+
+@router.post("/station/poweroff", dependencies=[Depends(local_bench)])
+def poweroff_station(r: TestRunner = Depends(runner), user=Depends(station_power_user)):
+    """Schedule an orderly system shutdown from the bench."""
+    if not kiosk_exit_available():
+        raise HTTPException(400, "System shutdown requires the installed D-TECT command")
+    with r.shutdown(), r.bench.system_poweroff():
+        workflow.record(user["id"], "system shutdown requested", r.bench.settings.station_name)
+        try:
+            subprocess.run(["sudo", "-n", DTECT_COMMAND, "poweroff"], check=True,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError) as exc:
+            log.error("Could not schedule system shutdown: %s", exc)
+            if isinstance(exc, subprocess.CalledProcessError):
+                output = "\n".join(line.strip() for line in (exc.stderr, exc.stdout) if line and line.strip())
+                if output:
+                    log.error("Shutdown command output: %s", output)
+            raise HTTPException(500, "Could not schedule system shutdown. "
+                                "Refresh the D-TECT maintenance command and sudo rule.") from exc
+    return {"ok": True}

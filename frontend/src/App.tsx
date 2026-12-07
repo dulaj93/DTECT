@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
-import { ClipboardList, DatabaseBackup, FlaskConical, KeyRound, LogOut, PlayCircle, Settings as SettingsIcon, Users, Wrench } from "lucide-react";
+import { ClipboardList, DatabaseBackup, FlaskConical, KeyRound, LogOut, PlayCircle, Power, Settings as SettingsIcon, Users, Wrench } from "lucide-react";
 import { api, reportError } from "./api";
 import StatusBar from "./components/StatusBar";
 import { orderResultsPath } from "./components/OrderControls";
@@ -80,10 +80,12 @@ export default function App() {
   const setUser = useStore((s) => s.setUser);
   const running = useStore((s) => s.run?.state === "running" || s.run?.state === "confirm" || !!s.run?.scan_permit);
   const order = useStore((s) => s.run?.order_ref);
+  const piControls = useStore((s) => s.meta?.kiosk_exit);
   const toast = useStore((s) => s.toast);
   const [loading, setLoading] = useState(true);
   const [showWelcome, setShowWelcome] = useState(true);
   const [editPassword, setEditPassword] = useState(false);
+  const [poweroffRequested, setPoweroffRequested] = useState(false);
   useEffect(() => {
     api.get<User | null>("/api/session").then(setUser).catch(reportError).finally(() => setLoading(false));
     api.get<Meta>("/api/meta").then((meta) => useStore.setState({ meta })).catch(reportError);
@@ -120,9 +122,21 @@ export default function App() {
     && (!item.station || user.station));
   const can = (path: string) => nav.some((item) => item.to === path);
   const home = nav[0]?.to ?? "/station-required";
+  const stationControls = user.station && ["operator", "admin", "maintenance"].includes(user.role);
+  const poweroff = async () => {
+    if (!window.confirm("Shut down the system? Wait for shutdown to finish before switching off the power.")) return;
+    setPoweroffRequested(true);
+    try {
+      await api.post("/api/station/poweroff");
+      toast("System shutdown requested. Wait for shutdown to finish before switching off the power.");
+    } catch (e) {
+      setPoweroffRequested(false);
+      reportError(e);
+    }
+  };
   return (
     <div className="h-full flex flex-col">
-      {user.station && ["operator", "admin", "maintenance"].includes(user.role) && <StatusBar />}
+      {stationControls && <StatusBar />}
       <header className="no-print flex items-center justify-between bg-white border-b px-4 py-2">
         <span className="font-semibold">{user.id} <span className="capitalize text-slate-500">· {user.role}</span></span>
         <div className="flex gap-2">
@@ -130,6 +144,8 @@ export default function App() {
             <KeyRound size={16} /> Change password
           </button>
           <button className="btn btn-sm" onClick={signOut} disabled={running}><LogOut size={16} /> Sign out</button>
+          {stationControls && piControls && <button className="btn btn-sm" onClick={poweroff}
+            disabled={running || poweroffRequested}><Power size={16} /> System shutdown</button>}
         </div>
       </header>
       <div className="flex-1 flex min-h-0">

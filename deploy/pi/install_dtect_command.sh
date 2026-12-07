@@ -13,12 +13,12 @@ sed -e "s|@ROOT@|$ROOT|" -e "s|@PI_USER@|$PI_USER|" "$ROOT/deploy/pi/dtect.sh" >
 install -o root -g root -m 755 "$TMP" /usr/local/bin/dtect
 rm -f "$TMP"
 
-# Let the app's Service page leave the kiosk ("Exit to terminal") — that command only.
+# Let the app exit the kiosk or power off with these exact commands.
 RULE="$(mktemp)"
-echo "$PI_USER ALL=(root) NOPASSWD: /usr/local/bin/dtect terminal" > "$RULE"
+echo "$PI_USER ALL=(root) NOPASSWD: /usr/local/bin/dtect terminal, /usr/local/bin/dtect poweroff" > "$RULE"
 if visudo -cf "$RULE" >/dev/null; then
     install -o root -g root -m 440 "$RULE" /etc/sudoers.d/dtect
 else
-    echo "  WARNING: sudo rule failed validation — Exit to terminal button disabled"
+    echo "  WARNING: sudo rule failed validation for Exit to terminal and System shutdown"
 fi
 rm -f "$RULE"

@@ -46,6 +46,19 @@ Arduino IDE.
 
 ## 2. Maintenance on the bench (no PC, no SSH)
 
+**System shutdown:** finish or cancel the test, then select **System shutdown**
+next to **Sign out** in the bench browser and confirm. The controller turns off
+the A14 relay before D-TECT requests OS shutdown. The button is available to
+Operator, Maintenance and Admin accounts. Wait for Raspberry Pi OS to finish
+shutting down before switching off the external power.
+
+On an existing installation updated directly from Git, refresh the maintenance
+command and its sudo rule. From the repo root, run this as the Pi user that runs D-TECT:
+
+```bash
+sudo bash deploy/pi/install_dtect_command.sh "$PWD" "$(id -un)"
+```
+
 **Stop D-TECT and leave the kiosk:** app → **Service** while signed in as Maintenance or Admin → **Exit to terminal** → log in. This stops the backend and the fullscreen browser. Boot settings stay as configured.
 (Only shown on the Pi. A reboot always returns to the kiosk.)
 

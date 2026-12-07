@@ -11,16 +11,16 @@
 //   - ROUTE always opens everything first (break-before-make).
 //   - A and B routes are never on together.
 //   - At most ONE supply (input-voltage) relay is on, break-before-make.
-//   - Boot: all relays, supply and indicators OFF.
-//   - Watchdog: no valid command for WATCHDOG_MS while anything is on
-//     -> everything OFF and "ERR WATCHDOG" is printed.
+//   - Boot: all outputs OFF; D-TECT enables A14 and A15 with STARTUP.
+//   - Watchdog: no valid command for WATCHDOG_MS while a test output or
+//     result indicator is on -> those outputs OFF and "ERR WATCHDOG" is printed.
 // =============================================================================
 
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
 
-#define FW_ID "DTECT-CTRL v3"
+#define FW_ID "DTECT-CTRL v5"
 
 // -----------------------------------------------------------------------------
 // Measurement relay pin map (verified on the bench; copied from
@@ -99,6 +99,8 @@ const bool SUPPLY_ENABLED = true;
 const uint8_t ENERGIZED_PIN = A8;
 const uint8_t PASS_PIN = A9;
 const uint8_t FAIL_PIN = A10;
+const uint8_t STARTUP_RELAY_PIN = A15;  // Channel 16 on the active-low card.
+const uint8_t SYSTEM_RELAY_PIN = A14;   // Active-high external relay.
 
 struct SupplyEntry {
   uint16_t volts;    // level as typed in "SUPPLY <level>"
@@ -225,6 +227,23 @@ bool parseUint(const char *tok, long maxVal, long *out) {
 bool cmdPing() {
   if (nextTok() != NULL) { Serial.println(F("ERR BAD_ARGS")); return false; }
   Serial.println(F("OK " FW_ID));
+  return true;
+}
+
+bool cmdStartup() {
+  if (nextTok() != NULL) { Serial.println(F("ERR BAD_ARGS")); return false; }
+  if (testOutputsOn()) { Serial.println(F("ERR OUTPUTS_ACTIVE")); return false; }
+  cardWrite(STARTUP_RELAY_PIN, true);
+  digitalWrite(SYSTEM_RELAY_PIN, HIGH);
+  Serial.println(F("OK STARTUP"));
+  return true;
+}
+
+bool cmdPowerdown() {
+  if (nextTok() != NULL) { Serial.println(F("ERR BAD_ARGS")); return false; }
+  allOff();
+  digitalWrite(SYSTEM_RELAY_PIN, LOW);
+  Serial.println(F("OK POWERDOWN"));
   return true;
 }
 
@@ -409,9 +428,11 @@ bool cmdStatus() {
   Serial.print(F(" wd="));
   Serial.print(wd);
   Serial.print(F(" result="));
-  if (lastResult == RESULT_PASS) Serial.println(F("PASS"));
-  else if (lastResult == RESULT_FAIL) Serial.println(F("FAIL"));
-  else Serial.println(F("NONE"));
+  if (lastResult == RESULT_PASS) Serial.print(F("PASS"));
+  else if (lastResult == RESULT_FAIL) Serial.print(F("FAIL"));
+  else Serial.print(F("NONE"));
+  Serial.print(F(" system_relay="));
+  Serial.println(digitalRead(SYSTEM_RELAY_PIN) == HIGH ? F("ON") : F("OFF"));
   return true;
 }
 
@@ -431,6 +452,8 @@ void handleLine(char *line) {
 
   bool valid;
   if (strcmp(cmd, "PING") == 0)        valid = cmdPing();
+  else if (strcmp(cmd, "STARTUP") == 0) valid = cmdStartup();
+  else if (strcmp(cmd, "POWERDOWN") == 0) valid = cmdPowerdown();
   else if (strcmp(cmd, "OPEN") == 0)   valid = cmdOpen();
   else if (strcmp(cmd, "ROUTE") == 0)  valid = cmdRoute();
   else if (strcmp(cmd, "SUPPLY") == 0) valid = cmdSupply();
@@ -490,6 +513,12 @@ void setup() {
     pinMode(pin, OUTPUT);
   }
   allOff();
+
+  // Keep the startup relay independent of test routes, supply and indicators.
+  cardWrite(STARTUP_RELAY_PIN, false);
+  pinMode(STARTUP_RELAY_PIN, OUTPUT);
+  digitalWrite(SYSTEM_RELAY_PIN, LOW);
+  pinMode(SYSTEM_RELAY_PIN, OUTPUT);
 
   pinMode(PH_Test, INPUT);
 

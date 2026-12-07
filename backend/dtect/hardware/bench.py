@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from contextlib import contextmanager
 from typing import Optional
 
 from dtect.config import Settings
@@ -57,10 +58,15 @@ class Bench:
         self._thread.start()
 
     def stop(self) -> None:
-        self.safe_off()
         self._stop.set()
         if self._thread:
             self._thread.join(timeout=3.0)
+        self.safe_off()
+        if not self.simulated and self.board and self.board.connected:
+            try:
+                self.board.disable_system_relay()
+            except BoardError as exc:
+                log.warning("Could not turn off system relay A14: %s", exc)
         for m in self.meters.values():
             m.stop()
         if self.board:
@@ -98,6 +104,25 @@ class Bench:
         if not self.board or not self.board.connected:
             raise BoardError(self.board_error or "Relay controller not connected")
         return self.board
+
+    @contextmanager
+    def system_poweroff(self):
+        """Turn off A14 before scheduling OS shutdown and prevent USB reconnects."""
+        with self._busy:
+            board = None if self.simulated else self.require_board()
+            relay_disabled = board is not None and board.disable_system_relay()
+            try:
+                yield
+            except Exception:
+                if relay_disabled:
+                    try:
+                        board.enable_startup_relays()
+                    except BoardError:
+                        self.shutdown_failed = True
+                        log.exception("Could not restore system relay A14 after shutdown was refused")
+                raise
+            if board is not None:
+                self._stop.set()
 
     def route(self, route: Optional[Route]) -> None:
         self.require_board().route(route)

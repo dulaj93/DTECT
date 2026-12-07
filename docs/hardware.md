@@ -66,6 +66,14 @@ using the bench's voltage measurement and isolation procedures. Pass and Fail
 clear when the next test starts or the operator finishes the order. Controller
 reset and watchdog shutdown clear all three indicators.
 
+Channel 16 on this card uses **A15**. At D-TECT startup, the app tells the Arduino
+to energize it after the controller handshake. The relay stays on independently
+of the test outputs. The measurement bank's RL16 uses **D5** for the secondary
+winding start route.
+
+The external system relay uses **A14** and is active-HIGH. D-TECT turns it on
+when it connects to the Arduino and turns it off before system shutdown.
+
 The firmware switches it (`SUPPLY_ENABLED = true`, details in
 [firmware-protocol.md](firmware-protocol.md#supply-table)). In the app, Settings ›
 Input supply → **Automatic** lets the app select the level from the recipe; **Manual**

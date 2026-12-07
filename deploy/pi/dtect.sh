@@ -9,11 +9,11 @@
 #   dtect kiosk             start the kiosk now
 #   dtect kiosk-on          boot into the kiosk (normal production mode)
 #   dtect kiosk-off         boot to the login prompt (maintenance mode)
+#   dtect poweroff          shut down the system
 #
 # No network or GitHub credentials are needed on the Pi: updates are built on the
 # PC (deploy\windows\make_update.ps1) and carried over on a USB stick.
-# The app's Service page ("Exit to terminal") runs `dtect terminal` through a
-# sudo rule that allows only that one command.
+# The app uses a limited sudo rule for `dtect terminal` and `dtect poweroff`.
 # ─────────────────────────────────────────────────────────────────────────────
 set -e
 
@@ -221,6 +221,13 @@ case "${1:-status}" in
         show_tty1
         ;;
 
+    poweroff)
+        [ "$#" -eq 1 ] || die "usage: dtect poweroff"
+        # Allow the request to finish before systemd stops the app and kiosk.
+        exec /usr/bin/systemd-run --quiet --unit=dtect-poweroff --on-active=3s \
+            /usr/bin/systemctl --no-block poweroff
+        ;;
+
     kiosk)
         start_kiosk
         ;;
@@ -242,7 +249,7 @@ case "${1:-status}" in
         ;;
 
     *)
-        sed -n '5,11p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '5,12p' "$0" | sed 's/^# \{0,1\}//'
         exit 1
         ;;
 esac
