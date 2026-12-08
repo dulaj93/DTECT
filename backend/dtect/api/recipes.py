@@ -14,7 +14,7 @@ from dtect.domain.sequence import auto_assign_relays, build_steps, generate_rule
 from dtect.storage import workflow as store
 
 router = APIRouter(prefix="/api", tags=["designs"])
-editor = require_roles("engineer", "admin")
+editor = require_roles(*store.DESIGN_AUTHOR_ROLES)
 designer = require_roles(*store.DESIGN_ROLES)
 
 
@@ -37,7 +37,8 @@ def meta():
 @router.get("/recipes")
 def list_recipes(approved: bool = False, user=Depends(current_user)):
     output = []
-    for row in store.designs(approved=approved or user["role"] not in store.DESIGN_ROLES):
+    author = user["id"] if user["role"] == "supervisor" else None
+    for row in store.designs(approved=approved or user["role"] not in store.DESIGN_ROLES, author=author):
         recipe = Recipe.model_validate_json(row["payload"])
         output.append({
             "transformer_id": recipe.transformer_id, "name": recipe.name,
@@ -52,7 +53,9 @@ def list_recipes(approved: bool = False, user=Depends(current_user)):
 
 @router.get("/recipes/{transformer_id}")
 def get_recipe(transformer_id: str, revision: int | None = None, user=Depends(current_user)):
-    row = store.design(transformer_id, revision=revision, approved=user["role"] not in store.DESIGN_ROLES)
+    author = user["id"] if user["role"] == "supervisor" else None
+    row = store.design(transformer_id, revision=revision, approved=user["role"] not in store.DESIGN_ROLES,
+                       author=author)
     if row is None:
         raise HTTPException(404, "Design revision not found")
     return Recipe.model_validate_json(row["payload"]).to_json()
@@ -63,16 +66,24 @@ def save_recipe(transformer_id: str, recipe: Recipe, base: int | None = Query(de
                 user=Depends(editor)):
     if recipe.transformer_id != transformer_id:
         raise HTTPException(400, "The ID in the address and design do not match")
-    revision = store.save_design(recipe, user["id"], base)
+    try:
+        revision = store.save_design(recipe, user["id"], base, own_only=user["role"] == "supervisor")
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
     return {"recipe": recipe.to_json(), "revision": revision, "issues": validate_recipe(recipe)}
 
 
 @router.post("/recipes/{transformer_id}/{revision}/review")
 def review(transformer_id: str, revision: int, body: Review, user=Depends(designer)):
-    roles = ("engineer", "admin") if body.action == "submit" else ("quality", "admin")
+    roles = store.DESIGN_AUTHOR_ROLES if body.action == "submit" else ("quality", "admin")
     if user["role"] not in roles:
         raise HTTPException(403, "Your role cannot perform this design transition")
-    return {"status": store.transition(transformer_id, revision, body.action, user["id"], body.comment)}
+    try:
+        status = store.transition(transformer_id, revision, body.action, user["id"], body.comment,
+                                  own_only=user["role"] == "supervisor")
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    return {"status": status}
 
 
 @router.post("/recipes-tools/check", dependencies=[Depends(designer)])

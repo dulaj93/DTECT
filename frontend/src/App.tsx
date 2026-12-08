@@ -9,7 +9,7 @@ import PasswordChange from "./components/PasswordChange";
 import TouchInput, { keepTouchInputFocus } from "./components/TouchInput";
 import { Modal, Toasts } from "./components/ui";
 import RunPage from "./pages/RunPage";
-import RecipesPage from "./pages/RecipesPage";
+import RecipesPage, { designAuthorRoles } from "./pages/RecipesPage";
 import RecipeEditor from "./pages/RecipeEditor";
 import ResultsPage from "./pages/ResultsPage";
 import ServicePage from "./pages/ServicePage";
@@ -22,7 +22,7 @@ import type { Meta, Role, User } from "./types";
 
 const NAV: { to: string; label: string; icon: typeof Users; roles: Role[] | "all"; station?: boolean }[] = [
   { to: "/run", label: "Run", icon: PlayCircle, roles: ["operator", "admin"], station: true },
-  { to: "/recipes", label: "Designs", icon: FlaskConical, roles: ["engineer", "quality", "admin"] },
+  { to: "/recipes", label: "Designs", icon: FlaskConical, roles: [...designAuthorRoles, "quality"] },
   { to: "/results", label: "Results", icon: ClipboardList, roles: "all" },
   { to: "/service", label: "Service", icon: Wrench, roles: ["maintenance", "admin"], station: true },
   { to: "/settings", label: "Settings", icon: SettingsIcon, roles: ["maintenance", "admin"], station: true },

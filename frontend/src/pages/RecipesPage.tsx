@@ -5,13 +5,14 @@ import { api, reportError } from "../api";
 import TouchInput from "../components/TouchInput";
 import { useStore } from "../store";
 import { Empty } from "../components/ui";
-import type { RecipeSummary } from "../types";
+import type { RecipeSummary, Role } from "../types";
 
 export const statusLabel = { draft: "Draft", review: "In review", approved: "Approved", superseded: "Superseded" };
+export const designAuthorRoles: Role[] = ["supervisor", "engineer", "admin"];
 
 export default function RecipesPage() {
   const role = useStore((s) => s.user?.role);
-  const canEdit = role === "engineer" || role === "admin";
+  const canCreate = !!role && designAuthorRoles.includes(role);
   const [list, setList] = useState<RecipeSummary[]>([]);
   const [query, setQuery] = useState("");
 
@@ -27,7 +28,7 @@ export default function RecipesPage() {
           <TouchInput className="input pl-10" placeholder="Search designs" aria-label="Search designs"
             keyboardLabel="Design search keyboard" value={query} onValueChange={setQuery} />
         </div>
-        {canEdit && <Link className="btn btn-primary" to="/recipes/new"><Plus size={20} /> New design</Link>}
+        {canCreate && <Link className="btn btn-primary" to="/recipes/new"><Plus size={20} /> New design</Link>}
       </div>
       {!shown.length ? <Empty icon={<FlaskConical size={50} />} title={query ? "No matching designs" : "No transformer designs yet"} /> :
         <div className="card overflow-auto">
@@ -43,7 +44,7 @@ export default function RecipesPage() {
                   <td>{r.steps}</td>
                   <td><div className="flex gap-2 justify-end">
                     <Link className="btn btn-sm" to={`/recipes/${r.transformer_id}`}>{r.status === "review" ? "Review" : "Open"}</Link>
-                    {canEdit && <Link className="btn btn-sm" title="Duplicate" to={`/recipes/new?from=${r.transformer_id}`}><Copy size={16} /></Link>}
+                    {canCreate && <Link className="btn btn-sm" title="Duplicate" to={`/recipes/new?from=${r.transformer_id}`}><Copy size={16} /></Link>}
                   </div></td>
                 </tr>
               ))}

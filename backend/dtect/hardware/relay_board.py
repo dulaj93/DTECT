@@ -84,6 +84,7 @@ class SerialRelayBoard:
         self.port: Optional[str] = None
         self.ident: Optional[str] = None
         self.watchdog_tripped = False
+        self._reset_detected = False
         self.log = log_
 
     @property
@@ -170,6 +171,7 @@ class SerialRelayBoard:
                         self.log.add("rx", line)
                         continue
                     if line.startswith("OK READY"):          # boot banner after a reset
+                        self._reset_detected = True
                         self.log.add("rx", line)
                         continue
                     if line.startswith(("OK", "ERR")):
@@ -193,6 +195,9 @@ class SerialRelayBoard:
 
     def ping(self) -> None:
         self.command("PING")
+        if self._reset_detected and self.ident in (STARTUP_FIRMWARE, SYSTEM_RELAY_FIRMWARE):
+            self.enable_startup_relays()
+            log.info("Restored startup relays after controller reset on %s", self.port)
 
     def route(self, route: Optional[Route]) -> None:
         if route is None:
@@ -217,6 +222,7 @@ class SerialRelayBoard:
     def enable_startup_relays(self) -> None:
         if self.command("STARTUP") != "OK STARTUP":
             raise BoardError("Controller did not confirm startup relay activation")
+        self._reset_detected = False
 
     def disable_system_relay(self) -> bool:
         if self.ident != SYSTEM_RELAY_FIRMWARE:

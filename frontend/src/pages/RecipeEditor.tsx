@@ -9,7 +9,7 @@ import { useStore } from "../store";
 import Diagram from "../components/Diagram";
 import TouchInput, { keepTouchInputFocus } from "../components/TouchInput";
 import { Field, IssueList, NumberInput, Toggle } from "../components/ui";
-import { statusLabel } from "./RecipesPage";
+import { designAuthorRoles, statusLabel } from "./RecipesPage";
 import type { Issue, Recipe, RecipeSummary, Step, Tap, Winding } from "../types";
 
 const TABS = ["Details", "Windings", "Relays", "Test steps", "Review"] as const;
@@ -39,10 +39,11 @@ export default function RecipeEditor() {
   const toast = useStore((s) => s.toast);
   const isNew = id === "new";
   const user = useStore((s) => s.user);
-  const canEdit = user?.role === "engineer" || user?.role === "admin";
+  const canCreate = !!user && designAuthorRoles.includes(user.role);
   const canReview = user?.role === "quality" || user?.role === "admin";
   const [design, setDesign] = useState<RecipeSummary>();
   const [comment, setComment] = useState("");
+  const canEdit = canCreate && (user?.role !== "supervisor" || isNew || design?.author === user.id);
   const readOnly = !canEdit || design?.status === "review";
 
 
@@ -152,7 +153,7 @@ export default function RecipeEditor() {
     } catch (e) { reportError(e); } finally { setSaving(false); }
   };
 
-  if (isNew && !canEdit) return <div className="p-5">Only Engineers and Administrators can create designs.</div>;
+  if (isNew && !canCreate) return <div className="p-5">Only Supervisors, Engineers, and Administrators can create designs.</div>;
   if (!recipe) return <div className="p-10 text-slate-500 flex gap-2"><Loader2 className="animate-spin" /> Loading…</div>;
 
   const errors = issues.filter((i) => i.level === "error");
@@ -192,7 +193,7 @@ export default function RecipeEditor() {
         {canReview && design.status === "review" && design.author !== user?.id && <>
           <TouchInput className="input" containerClassName="flex-1 min-w-40" value={comment} onValueChange={setComment}
             placeholder="Review comments" aria-label="Review comments" keyboardLabel="Review comments keyboard" maxLength={1000} />
-          <button className="btn" disabled={saving || !comment.trim()} onPointerDown={keepTouchInputFocus} onClick={() => review("return")}>Return to Engineering</button>
+          <button className="btn" disabled={saving || !comment.trim()} onPointerDown={keepTouchInputFocus} onClick={() => review("return")}>Return to author</button>
           <button className="btn btn-primary" disabled={saving || !!errors.length} onPointerDown={keepTouchInputFocus} onClick={() => review("approve")}>Approve revision</button>
         </>}
       </div>}

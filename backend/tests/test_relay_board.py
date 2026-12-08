@@ -42,6 +42,37 @@ def test_older_controller_connection_reports_missing_startup_support(board):
     assert any("relay 16 on A15 requires" in line["text"] for line in board.log.since())
 
 
+def test_heartbeat_restores_startup_relays_after_an_in_place_reset():
+    board = relay_board.SerialRelayBoard(relay_board.CommLog())
+    board.ident = "DTECT-CTRL v5"
+    serial_port = Mock()
+    serial_port.readline.side_effect = [
+        b"OK READY DTECT-CTRL v5\n", b"OK DTECT-CTRL v5\n",
+        b"OK STARTUP\n", b"OK DTECT-CTRL v5\n",
+    ]
+    board._ser = serial_port
+
+    board.ping()
+    board.ping()
+
+    assert serial_port.write.call_args_list == [
+        call(b"PING\n"), call(b"STARTUP\n"), call(b"PING\n"),
+    ]
+
+
+def test_stopping_backend_opens_test_outputs_without_switching_a14_off():
+    settings = Settings()
+    settings.hardware.simulate = False
+    bench = Bench(settings)
+    bench.board = Mock()
+
+    bench.stop()
+
+    bench.board.open_all.assert_called_once()
+    bench.board.disable_system_relay.assert_not_called()
+    bench.board.close.assert_called_once()
+
+
 @pytest.mark.parametrize("reply", ["OK POWERDOWN", "OK OPEN"])
 def test_system_relay_must_acknowledge_powerdown(board, reply):
     board.ident = "DTECT-CTRL v5"

@@ -17,7 +17,8 @@ from dtect.storage import recipes
 
 COOKIE = "dtect_session"
 ROLES = ("operator", "supervisor", "engineer", "quality", "maintenance", "admin")
-DESIGN_ROLES = ("engineer", "quality", "admin")
+DESIGN_AUTHOR_ROLES = ("supervisor", "engineer", "admin")
+DESIGN_ROLES = (*DESIGN_AUTHOR_ROLES, "quality")
 SERVICE_ROLES = ("maintenance", "admin")
 SESSION_SECONDS = 8 * 60 * 60
 PASSWORD_MIN = 4
@@ -242,29 +243,38 @@ def identity(token: str) -> dict | None:
         return {**dict(row), "password_change_required": bool(row["password_change_required"])} if row else None
 
 
-def design(transformer_id: str, *, revision: int | None = None, approved: bool = False):
+def design(transformer_id: str, *, revision: int | None = None, approved: bool = False,
+           author: str | None = None):
     with database() as db:
         return db.execute("""
             SELECT * FROM designs WHERE id = ? AND (? IS NULL OR revision = ?)
-              AND (? = 0 OR status = 'approved') ORDER BY revision DESC LIMIT 1
-        """, (transformer_id, revision, revision, approved)).fetchone()
+              AND (? = 0 OR status = 'approved')
+              AND (? IS NULL OR author = ? OR status = 'approved')
+            ORDER BY revision DESC LIMIT 1
+        """, (transformer_id, revision, revision, approved, author, author)).fetchone()
 
 
-def designs(*, approved: bool = False):
+def designs(*, approved: bool = False, author: str | None = None):
     with database() as db:
         return db.execute("""
-            SELECT * FROM designs AS d WHERE (? = 1 AND status = 'approved') OR
-              (? = 0 AND revision = (SELECT max(revision) FROM designs WHERE id = d.id))
+            WITH visible AS (
+                SELECT * FROM designs WHERE (? = 0 OR status = 'approved')
+                  AND (? IS NULL OR author = ? OR status = 'approved')
+            )
+            SELECT * FROM visible AS d
+              WHERE revision = (SELECT max(revision) FROM visible WHERE id = d.id)
             ORDER BY id
-        """, (approved, approved)).fetchall()
+        """, (approved, author, author)).fetchall()
 
 
-def save_design(recipe, actor: str, base: int | None) -> int:
+def save_design(recipe, actor: str, base: int | None, *, own_only: bool = False) -> int:
     with database(write=True) as db:
         old = db.execute("SELECT * FROM designs WHERE id = ? ORDER BY revision DESC LIMIT 1",
                          (recipe.transformer_id,)).fetchone()
         if (old["revision"] if old else None) != base:
             raise ValueError("This design changed. Reopen it before saving.")
+        if own_only and old and old["author"] != actor:
+            raise PermissionError("Supervisors can only edit designs they authored")
         if old and old["status"] == "review":
             raise ValueError("Quality must return this revision before it can be edited")
         revision = (base or 0) + 1
@@ -277,7 +287,8 @@ def save_design(recipe, actor: str, base: int | None) -> int:
         return revision
 
 
-def transition(transformer_id: str, revision: int, action: str, actor: str, comment: str) -> str:
+def transition(transformer_id: str, revision: int, action: str, actor: str, comment: str,
+               *, own_only: bool = False) -> str:
     from dtect.domain.recipe import Recipe
     from dtect.domain.sequence import validate_recipe
 
@@ -288,6 +299,8 @@ def transition(transformer_id: str, revision: int, action: str, actor: str, comm
         row = db.execute("SELECT * FROM designs WHERE id = ? AND revision = ?", (transformer_id, revision)).fetchone()
         if not row or row["status"] != before:
             raise ValueError("The design is no longer in the expected state")
+        if own_only and row["author"] != actor:
+            raise PermissionError("Supervisors can only submit designs they authored")
         if action != "submit" and row["author"] == actor:
             raise ValueError("Quality review requires a different account from the author")
         if action == "return" and not comment.strip():

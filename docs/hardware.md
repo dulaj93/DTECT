@@ -57,9 +57,9 @@ The card is **active-LOW** (pin LOW = relay ON), with one relay per voltage leve
 
 | Indicator | Mega pin | When it lights |
 |---|---|---|
-| Energized | A8 | The Arduino has selected a supply relay |
-| Pass | A9 | D-TECT saved a passing result |
-| Fail | A10 | D-TECT saved a failing result |
+| Energized | A10 | The Arduino has selected a supply relay |
+| Pass | A8 | D-TECT saved a passing result |
+| Fail | A9 | D-TECT saved a failing result |
 
 The Energized light reports the commanded relay state. Confirm physical voltage
 using the bench's voltage measurement and isolation procedures. Pass and Fail
@@ -71,7 +71,7 @@ to energize it after the controller handshake. The relay stays on independently
 of the test outputs. The measurement bank's RL16 uses **D5** for the secondary
 winding start route.
 
-The external system relay uses **A14** and is active-HIGH. D-TECT turns it on
+The external system relay uses **A14** and is active-LOW. D-TECT turns it on
 when it connects to the Arduino and turns it off before system shutdown.
 
 The firmware switches it (`SUPPLY_ENABLED = true`, details in

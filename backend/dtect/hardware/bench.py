@@ -10,7 +10,7 @@ import logging
 import threading
 import time
 from contextlib import contextmanager
-from typing import Optional
+from typing import Callable, Optional
 
 from dtect.config import Settings
 from dtect.domain.recipe import Recipe
@@ -62,11 +62,6 @@ class Bench:
         if self._thread:
             self._thread.join(timeout=3.0)
         self.safe_off()
-        if not self.simulated and self.board and self.board.connected:
-            try:
-                self.board.disable_system_relay()
-            except BoardError as exc:
-                log.warning("Could not turn off system relay A14: %s", exc)
         for m in self.meters.values():
             m.stop()
         if self.board:
@@ -144,16 +139,21 @@ class Bench:
         if self.board is not None:
             self.board.set_result_indicator(verdict)
 
-    def phase_reading(self) -> dict:
+    def phase_reading(self, *, abort: Callable[[], bool] | None = None) -> dict:
         """Average several PHASE windows; in phase if the mean share of HIGH ≥ threshold.
 
         Returns {"in_phase": bool | None, "percent": float | None, "readings": [...]};
-        in_phase is None if the controller gave no usable answer.
+        in_phase is None if sampling is cancelled or the controller gave no usable answer.
         """
         rs = self.settings.run
         board = self.require_board()
-        readings = [p for p in (board.phase_percent() for _ in range(max(1, rs.phase_samples)))
-                    if p is not None]
+        readings = []
+        for _ in range(max(1, rs.phase_samples)):
+            if abort and abort():
+                return {"in_phase": None, "percent": None, "readings": []}
+            percent = board.phase_percent()
+            if percent is not None:
+                readings.append(percent)
         if not readings:
             return {"in_phase": None, "percent": None, "readings": []}
         pct = sum(readings) / len(readings)

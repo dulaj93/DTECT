@@ -87,6 +87,37 @@ def test_recipe_round_trip_and_check(client):
     assert len(check["steps"]) == 5
 
 
+def test_supervisor_can_create_and_submit_their_own_design(client):
+    workflow.set_account("test", "design-supervisor", "supervisor", "testing-only-123")
+    recipe = auto_assign_relays(make_recipe())
+    recipe.ratio_rules = generate_rules(recipe)
+    payload = recipe.to_json()
+    other = {**payload, "transformer_id": "engineering_draft"}
+    sign_in(client, "engineer")
+    assert client.put("/api/recipes/engineering_draft", json=other).status_code == 200
+
+    sign_in(client, "design-supervisor")
+    payload["transformer_id"] = "supervisor_design"
+    url = "/api/recipes/supervisor_design"
+    assert client.post("/api/recipes-tools/auto-assign", json=payload).status_code == 200
+    assert client.post("/api/recipes-tools/generate-steps", json=payload).status_code == 200
+    assert client.put(url, json=payload).json()["revision"] == 1
+    assert client.get(url).json()["transformer_id"] == "supervisor_design"
+    entries = client.get("/api/recipes").json()
+    assert any(r["transformer_id"] == "supervisor_design" and r["status"] == "draft" for r in entries)
+    assert all(r["transformer_id"] != "engineering_draft" for r in entries)
+    assert client.put("/api/recipes/engineering_draft?base=1", json=other).status_code == 403
+    assert client.post("/api/recipes/engineering_draft/1/review", json={"action": "submit"}).status_code == 403
+
+    assert client.put(url + "?base=1", json={**payload, "name": "Supervisor revision"}).json()["revision"] == 2
+    review = url + "/2/review"
+    assert client.post(review, json={"action": "submit"}).json()["status"] == "review"
+    assert client.post(review, json={"action": "approve"}).status_code == 403
+    sign_in(client, "quality")
+    assert client.post(review, json={"action": "return", "comment": "Check the winding labels"}).json()["status"] == "draft"
+    sign_in(client, "admin")
+
+
 def test_full_simulated_run_passes_and_saves(client):
     save_test_recipe(client)
     s = prepare(client, "SN-001")
@@ -384,7 +415,7 @@ def test_operator_sees_only_released_revisions_and_starts_scanned_unit(client):
     sign_in(client, "admin")
 
 
-def test_order_history_and_one_shot_barcode_start(client, monkeypatch):
+def test_order_history_and_scan_next_without_reconfirming(client, monkeypatch):
     approved = save_test_recipe(client)
     revision = approved["revision"]
     order = "PO-120/7 & A"
@@ -432,9 +463,24 @@ def test_order_history_and_one_shot_barcode_start(client, monkeypatch):
     assert detail["order_ref"] == order and detail["revision"] == revision and detail["operator"] == "op"
     assert "order_ref," + order in client.get(f"/api/results/{done['result_id']}/csv").text
     assert client.post("/api/run/scan", json={**scan, "scan_id": str(uuid4())}).status_code == 400
+    next_permit = done["scan_permit"]
+    assert next_permit and next_permit != new_permit
+    next_scan = {**session, "serial": "BAR-ORDER-002", "scan_id": str(uuid4()), "permit": next_permit}
+    assert client.post("/api/run/scan", json={**next_scan, "serial": scan["serial"]}).status_code == 400
+    assert client.get("/api/run").json()["scan_permit"] == next_permit
+    assert client.post("/api/run/scan", json=next_scan).json()["state"] == "running"
+    done = wait_done(client)
+    assert done["verdict"] == "PASS" and done["serial"] == next_scan["serial"]
+    assert done["session"] == {"tested": 2, "passed": 2, "failed": 0}
     assert runner.bench.board.result_indicator == "PASS"
+    assert client.post("/api/run/cancel").json()["scan_permit"] is None
+    assert client.post("/api/run/scan", json={**next_scan, "scan_id": str(uuid4()),
+                                            "permit": done["scan_permit"]}).status_code == 400
     assert client.post("/api/run/finish").status_code == 200
     assert runner.bench.board.result_indicator is None
+    reopened = client.post("/api/run/order", json=body).json()
+    assert reopened["order_id"] != opened["order_id"] and reopened["scan_permit"] is None
+    assert client.post("/api/run/finish").status_code == 200
     sign_in(client, "admin")
 
 

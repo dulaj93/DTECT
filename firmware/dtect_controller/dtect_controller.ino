@@ -93,14 +93,14 @@ const uint8_t B_MIN = 37, B_MAX = 40;
 // SUPPLY and indicators on the active-LOW 16-channel relay card
 // -----------------------------------------------------------------------------
 // D38..D48 (even pins) select one tap of the supply transformer.
-// A8 follows the selected supply relay. A9 and A10 display the test result.
+// A10 follows the selected supply relay. A8 and A9 display the test result.
 // =============================================================================
 const bool SUPPLY_ENABLED = true;
-const uint8_t ENERGIZED_PIN = A8;
-const uint8_t PASS_PIN = A9;
-const uint8_t FAIL_PIN = A10;
+const uint8_t ENERGIZED_PIN = A10;
+const uint8_t PASS_PIN = A8;
+const uint8_t FAIL_PIN = A9;
 const uint8_t STARTUP_RELAY_PIN = A15;  // Channel 16 on the active-low card.
-const uint8_t SYSTEM_RELAY_PIN = A14;   // Active-high external relay.
+const uint8_t SYSTEM_RELAY_PIN = A14;   // Active-low external relay.
 
 struct SupplyEntry {
   uint16_t volts;    // level as typed in "SUPPLY <level>"
@@ -234,7 +234,7 @@ bool cmdStartup() {
   if (nextTok() != NULL) { Serial.println(F("ERR BAD_ARGS")); return false; }
   if (testOutputsOn()) { Serial.println(F("ERR OUTPUTS_ACTIVE")); return false; }
   cardWrite(STARTUP_RELAY_PIN, true);
-  digitalWrite(SYSTEM_RELAY_PIN, HIGH);
+  cardWrite(SYSTEM_RELAY_PIN, true);
   Serial.println(F("OK STARTUP"));
   return true;
 }
@@ -242,7 +242,7 @@ bool cmdStartup() {
 bool cmdPowerdown() {
   if (nextTok() != NULL) { Serial.println(F("ERR BAD_ARGS")); return false; }
   allOff();
-  digitalWrite(SYSTEM_RELAY_PIN, LOW);
+  cardWrite(SYSTEM_RELAY_PIN, false);
   Serial.println(F("OK POWERDOWN"));
   return true;
 }
@@ -431,8 +431,11 @@ bool cmdStatus() {
   if (lastResult == RESULT_PASS) Serial.print(F("PASS"));
   else if (lastResult == RESULT_FAIL) Serial.print(F("FAIL"));
   else Serial.print(F("NONE"));
+  const bool systemRelayOn = digitalRead(SYSTEM_RELAY_PIN) == LOW;
   Serial.print(F(" system_relay="));
-  Serial.println(digitalRead(SYSTEM_RELAY_PIN) == HIGH ? F("ON") : F("OFF"));
+  Serial.print(systemRelayOn ? F("ON") : F("OFF"));
+  Serial.print(F(" a14="));
+  Serial.println(systemRelayOn ? F("LOW") : F("HIGH"));
   return true;
 }
 
@@ -517,7 +520,7 @@ void setup() {
   // Keep the startup relay independent of test routes, supply and indicators.
   cardWrite(STARTUP_RELAY_PIN, false);
   pinMode(STARTUP_RELAY_PIN, OUTPUT);
-  digitalWrite(SYSTEM_RELAY_PIN, LOW);
+  cardWrite(SYSTEM_RELAY_PIN, false);
   pinMode(SYSTEM_RELAY_PIN, OUTPUT);
 
   pinMode(PH_Test, INPUT);

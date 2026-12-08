@@ -7,9 +7,8 @@ Test runner — runs one transformer unit at a time.
 
 STOP (stop/estop) is accepted in any state: relays open and the supply drops at once.
 
-Per step: route the relays, hold for the settle time, average V2 (and V1 at the
-same moment), expected = nominal x V1 / excitation nominal, hybrid tolerance,
-then the phase input for main windings.
+Per step: route the relays, hold for the settle time, then collect V1, V2 and
+phase (for main windings) together. Expected = nominal x V1 / excitation nominal.
 """
 from __future__ import annotations
 
@@ -17,6 +16,7 @@ import copy
 import logging
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Callable, List, Optional
@@ -212,7 +212,6 @@ class TestRunner:
             raise RunError("Choose the completed serial number to retest")
         if self.state == "done" and not self.result_id and not retry:
             raise RunError("The last result could not be saved. Use Retest for that serial.")
-        self.scan_permit = None
         try:
             return self.prepare(self._recipe.transformer_id, self.operator, serial, self.revision,
                                 scan_id=scan_id, retry=retry, start_on_scan=True)
@@ -281,6 +280,7 @@ class TestRunner:
                 self._notify()
                 raise RunError("The approval changed. Select the current design revision.")
             self.bench.set_result_indicator(None)
+            self.scan_permit = None
             self._abort.clear()
             self.state = "running"
             self.started_at = datetime.now().isoformat(timespec="seconds")
@@ -464,6 +464,8 @@ class TestRunner:
                     self.session["passed" if self.verdict == "PASS" else "failed"] += 1
                     if not self._show_result_indicator(self.verdict):
                         self.notes.append("The controller did not confirm the result indicator.")
+                    if self.order_id:
+                        self.scan_permit = str(uuid4())
                 self.state = "done"
             self._notify()
 
@@ -501,9 +503,18 @@ class TestRunner:
         """One independent check of a step (route already closed and settled)."""
         rs = self.bench.settings.run
         since = time.time()
-        r2 = self._stable(v2, rs.samples, since)
-        ra = self._stable(v1, 3, since)
-        ph = self.bench.phase_reading() if step["phase_check"] else None
+        cancel_voltages = threading.Event()
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="test-voltage") as workers:
+            v2_reading = workers.submit(self._stable, v2, rs.samples, since, cancel_voltages)
+            v1_reading = workers.submit(self._stable, v1, 3, since, cancel_voltages)
+            try:
+                ph = (self.bench.phase_reading(abort=self._abort.is_set)
+                      if step["phase_check"] else None)
+                self._sleep(0)
+                r2, ra = v2_reading.result(), v1_reading.result()
+            finally:
+                cancel_voltages.set()
+        self._sleep(0)
         phase = ph["in_phase"] if ph else None
         errors = []
         if r2.value is None or ra.value is None:
@@ -537,11 +548,13 @@ class TestRunner:
         a.update(passed=passed, error="; ".join(errors) or None, t=round(time.time(), 2))
         return a
 
-    def _stable(self, meter: MeterBase, n: int, since: float) -> StableReading:
+    def _stable(self, meter: MeterBase, n: int, since: float,
+                cancel: threading.Event | None = None) -> StableReading:
         """Wait for n agreeing readings (see MeterBase.wait_stable); raises _Abort on STOP."""
         rs = self.bench.settings.run
         r = meter.wait_stable(n, since, rs.stable_tolerance_percent, rs.stable_min_delta_v,
-                              timeout=rs.stable_timeout_s, abort=self._abort.is_set)
+                              timeout=rs.stable_timeout_s,
+                              abort=lambda: self._abort.is_set() or (cancel is not None and cancel.is_set()))
         if self._abort.is_set():
             raise _Abort()
         return r

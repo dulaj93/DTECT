@@ -71,8 +71,13 @@ export default function OrderControls({ run, onResults = false }: { run: RunSnap
         <ShieldCheck size={18} /> Confirm setup
       </button>
     </div> : <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+      {!run.simulated && <p className="w-full text-sm text-slate-700">
+        Before scanning each unit, check the DUT leads, close the safety cover, and make sure nobody is touching the unit.
+      </p>}
       <div className="min-w-64 flex-1">
-        <label htmlFor={inputId} className="label flex items-center gap-2"><ScanBarcode size={16} /> Scan serial to start test</label>
+        <label htmlFor={inputId} className="label flex items-center gap-2">
+          <ScanBarcode size={16} /> {run.state === "done" ? "Scan next serial to start test" : "Scan serial to start test"}
+        </label>
         <TouchInput id={inputId} keyboardLabel="Serial number keypad" manualKeypad maxLength={120}
           className="input min-w-0 font-mono" placeholder="Scan or type serial" value={serial}
           disabled={busy} autoComplete="off"
@@ -91,7 +96,7 @@ export default function OrderControls({ run, onResults = false }: { run: RunSnap
         <RotateCcw size={18} /> Retest
       </button>}
       {!run.simulated && <button type="button" className="btn" disabled={busy} onClick={() => command("cancel")}>
-        Cancel scan
+        Pause scanning
       </button>}
     </form>}
   </section>;

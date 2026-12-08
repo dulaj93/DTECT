@@ -51,11 +51,11 @@ class SupplySettings(_Model):
 
 
 class TestRunSettings(_Model):
-    settle_s: float = 2.0           # hold the route this long before reading
-    samples: int = 5                # V2 readings averaged per step (must agree, see below)
+    settle_s: float = 1.0           # hold the route this long before reading
+    samples: int = 4                # V2 readings averaged per step (must agree, see below)
     stable_tolerance_percent: float = 1.0   # those readings must lie within this % of their mean …
     stable_min_delta_v: float = 0.02        # … or within this many volts (low readings)
-    stable_timeout_s: float = 10.0  # give up waiting for a steady reading after this long
+    stable_timeout_s: float = 2.0   # give up waiting for a steady reading after this long
     phase_check: bool = True
     phase_samples: int = 5          # PHASE readings averaged (each = 100 ms of input samples)
     phase_threshold_percent: float = 50.0   # average share of HIGH samples needed for "in phase"

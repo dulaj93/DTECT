@@ -37,13 +37,13 @@ The host should clear its recorded measurement route and supply state on either 
 | `ROUTE A <a1> <a2>` | `OK ROUTE A <a1> <a2>` | Opens all 40 relays, waits 50 ms, then closes a1, a2, RL33, RL34 one at a time, 20 ms apart. `a1` = 1–16, `a2` = 17–32. |
 | `ROUTE B <b>` | `OK ROUTE B <b>` | Opens all 40 relays, waits 50 ms, then closes b, RL35, RL36 one at a time, 20 ms apart. `b` = 37–40. |
 | `STARTUP` | `OK STARTUP` | Energizes A14 and relay 16 on A15 when the measurement and supply outputs are off. D-TECT sends this after identifying the controller. |
-| `POWERDOWN` | `OK POWERDOWN` | Clears the test outputs and indicators, then drives A14 LOW. D-TECT requires this acknowledgement before requesting system shutdown. |
+| `POWERDOWN` | `OK POWERDOWN` | Clears the test outputs and indicators, then drives A14 HIGH. D-TECT requires this acknowledgement before requesting system shutdown. |
 | `OPEN` | `OK OPEN` | All 40 measurement relays OFF. **Does not change the supply** (use `SUPPLY OFF`). |
 | `SUPPLY <level>` | `OK SUPPLY <level>` | All supply channels OFF, waits 100 ms, then turns on the single channel for `<level>` (no change if that level is already on). Levels: 115, 230, 300, 400, 500, 600. |
 | `SUPPLY OFF` | `OK SUPPLY OFF` | Supply relays and the Energized indicator turn off. |
 | `RESULT <NONE\|PASS\|FAIL>` | `OK RESULT <NONE\|PASS\|FAIL>` | Clears or sets the result indicators. Displaying a verdict requires the test outputs to be off. |
 | `PHASE` | `OK PHASE <0\|1> <pct>` | Samples the phase-test input (pin 3) every 0.5 ms for 100 ms (200 samples = 5 cycles at 50 Hz). `<pct>` = share of HIGH samples (0–100); the flag is 1 when `pct ≥ 50`. Takes about 100 ms. See [Phase detection](#phase-detection). |
-| `STATUS` | `OK STATUS route=<r> supply=<s> phase=<p> wd=<ms> result=<v> system_relay=<state>` | Reports state, changes nothing. |
+| `STATUS` | `OK STATUS route=<r> supply=<s> phase=<p> wd=<ms> result=<v> system_relay=<state> a14=<level>` | Reports state, changes nothing. |
 
 `STATUS` fields:
 
@@ -54,9 +54,10 @@ The host should clear its recorded measurement route and supply state on either 
 - `wd=<ms>`: milliseconds since the last valid command, measured *before* this
   `STATUS` resets the timer.
 - `result=NONE`, `result=PASS`, or `result=FAIL`.
-- `system_relay=ON` or `system_relay=OFF` reports the level read on A14.
+- `system_relay=ON` or `system_relay=OFF` reports the relay command based on the
+  level read on A14. `a14=LOW` means on, and `a14=HIGH` means off.
 
-Example: `OK STATUS route=A 3 20 supply=OFF phase=1 wd=842 result=NONE system_relay=ON`
+Example: `OK STATUS route=A 3 20 supply=OFF phase=1 wd=842 result=NONE system_relay=ON a14=LOW`
 
 A ROUTE command blocks for about 130 ms (A) or 90 ms (B) while relays switch;
 the reply is sent after the last relay has closed.
@@ -138,7 +139,8 @@ random OUT results. Instead:
 
 1. **Firmware** — each `PHASE` samples pin 3 over 100 ms (whole mains cycles) and
    reports the percentage of HIGH samples.
-2. **App** — sends `PHASE` *Settings › Phase readings averaged* times (default 5,
+2. **App** — after the route settles, sends `PHASE` while collecting the V1 and
+   V2 readings on that route. It takes *Settings › Phase readings averaged* windows (default 5,
    i.e. 1000 samples over 0.5 s), averages the percentages and calls the step
    **IN** phase when the average ≥ *In-phase threshold* (default 50 %).
 
@@ -161,14 +163,17 @@ The 16-channel card is active-LOW. These Arduino Mega pins control the supply an
 | 400 V | D44 |
 | 500 V | D46 |
 | 600 V | D48 |
-| Energized | A8 |
-| Pass | A9 |
-| Fail | A10 |
+| Energized | A10 |
+| Pass | A8 |
+| Fail | A9 |
 | Startup relay (channel 16) | A15 |
 
-D-TECT sends `STARTUP` during its initial controller connection and on reconnect.
-The Arduino drives the active-high A14 relay HIGH and the active-low A15 relay
-LOW, then replies `OK STARTUP`. `POWERDOWN` drives A14 LOW and leaves A15 on.
+D-TECT sends `STARTUP` during its initial controller connection, on reconnect,
+and when it sees the controller boot banner during a running session.
+The Arduino drives the active-low A14 and A15 relay pins LOW, then replies
+`OK STARTUP`. A backend stop leaves A14 on. An Arduino reset
+can briefly clear A14 until the app sends `STARTUP` again.
+The app's **System shutdown** sends `POWERDOWN` to drive A14 HIGH and leave A15 on.
 Channel 16 remains
 energized during normal operation and through `OPEN`,
 `SUPPLY OFF` and watchdog trips. Measurement relay RL16 on D5 follows the
@@ -201,20 +206,20 @@ indicators and confirm both clear on `RESULT NONE`.
 ```
 PING                 -> OK DTECT-CTRL v5
 STARTUP              -> OK STARTUP             (A14 and A15 turn on)
-STATUS               -> OK STATUS route=NONE supply=OFF phase=0 wd=1234 result=NONE system_relay=ON
+STATUS               -> OK STATUS route=NONE supply=OFF phase=0 wd=1234 result=NONE system_relay=ON a14=LOW
 ROUTE A 3 20         -> OK ROUTE A 3 20        (RL3, RL20, RL33, RL34 click on)
-STATUS               -> OK STATUS route=A 3 20 supply=OFF phase=1 wd=850 result=NONE system_relay=ON
+STATUS               -> OK STATUS route=A 3 20 supply=OFF phase=1 wd=850 result=NONE system_relay=ON a14=LOW
 ROUTE B 38           -> OK ROUTE B 38          (A route drops, RL38, RL35, RL36 on)
 OPEN                 -> OK OPEN
 ROUTE A 17 20        -> ERR A1_RANGE 1-16      (nothing changes)
 ROUTE B 36           -> ERR B_RANGE 37-40
 FOO                  -> ERR UNKNOWN_CMD
-SUPPLY 230           -> OK SUPPLY 230          (D40 and A8 on)
-SUPPLY 600           -> OK SUPPLY 600          (D40 off, then D48 and A8 on)
+SUPPLY 230           -> OK SUPPLY 230          (D40 and A10 on)
+SUPPLY 600           -> OK SUPPLY 600          (D40 off, then D48 and A10 on)
 SUPPLY 250           -> ERR BAD_LEVEL
 SUPPLY OFF           -> OK SUPPLY OFF
-RESULT PASS          -> OK RESULT PASS         (only A9 on)
-RESULT FAIL          -> OK RESULT FAIL         (only A10 on)
+RESULT PASS          -> OK RESULT PASS         (only A8 on)
+RESULT FAIL          -> OK RESULT FAIL         (only A9 on)
 RESULT NONE          -> OK RESULT NONE
 PHASE                -> OK PHASE 1 87          (87 % of the 200 samples were HIGH)
 ```

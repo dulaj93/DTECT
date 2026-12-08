@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Loader2, RefreshCw, Save } from "lucide-react";
+import exampleSettings from "../../../config/settings.example.json";
 import { api, reportError } from "../api";
 import { useStore } from "../store";
 import { Field, NumberInput, Toggle } from "../components/ui";
@@ -33,6 +34,11 @@ function SettingsForm() {
     fn(d);
     return d;
   });
+
+  const restoreMeasurementDefaults = () => {
+    edit((draft) => { draft.run = { ...exampleSettings.run }; });
+    toast("Measurement defaults loaded. Select Save settings to apply.", "success");
+  };
 
   const save = async () => {
     if (!s) return;
@@ -113,7 +119,12 @@ function SettingsForm() {
       </section>
 
       <section className="card p-5 grid grid-cols-3 gap-4">
-        <h3 className="col-span-3 text-lg font-bold">Measurement</h3>
+        <div className="col-span-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-lg font-bold">Measurement</h3>
+          <button className="btn btn-sm" onClick={restoreMeasurementDefaults} disabled={saving}>
+            <RefreshCw size={16} /> Restore measurement defaults
+          </button>
+        </div>
         <Field label="Settle time per step (s)"><NumberInput value={s.run.settle_s} onChange={(v) => edit((d) => { d.run.settle_s = v; })} /></Field>
         <Field label="Readings averaged" hint="Consecutive readings that must agree"><NumberInput value={s.run.samples} onChange={(v) => edit((d) => { d.run.samples = Math.max(1, Math.round(v)); })} /></Field>
         <Field label="Readings agree within (%)" hint={`or within ${s.run.stable_min_delta_v} V for low readings`}>

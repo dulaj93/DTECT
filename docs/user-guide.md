@@ -5,9 +5,9 @@
 1. Tap anywhere on the D-TECT welcome screen, then sign in with your operator ID and password on the bench. Tap either field to open the touch keyboard.
 2. Open **Run** and select an approved design. Use its schematic to connect the DUT to the test leads.
 3. Enter the order reference and choose **Start order**. Results opens with all recorded attempts for that exact reference across test dates.
-4. On the real bench, check the leads, close the safety cover, and make sure nobody is touching the unit. In manual supply mode, check the voltage selector against the value shown. Select **Confirm setup** to enable scanning for this unit.
+4. On the real bench, check the leads, close the safety cover, and make sure nobody is touching the unit. In manual supply mode, check the voltage selector against the value shown. Select **Confirm setup** before the first unit in the order.
 5. Scan the serial number in the focused field. A scanner in USB keyboard mode with an Enter suffix starts the test. For manual entry, use **Keypad** or type the serial and select **Start test**.
-6. Review the verdict and measurements. Repeat the setup check for the next DUT, use **Retest** to repeat a serial, or select **Finish order** to return to design selection. Open **Order results** to review previous attempts and select a serial to see its measurements.
+6. After a saved PASS or FAIL, the scanner field is ready for the next unit in the same order. Check the leads and close the safety cover before scanning each unit. Use **Retest** to repeat a serial or **Finish order** to return to design selection. Confirm setup again after STOP, a test error, or **Pause scanning**. Open **Order results** to review prior attempts.
 
 The red **STOP** button at the bench requests relay and supply shutdown. If the station reports that shutdown commands were unconfirmed, check the bench locally before continuing.
 
@@ -15,7 +15,7 @@ Tap a text field to open the on-screen keyboard. The unit serial field stays rea
 
 Every signed-in role can browse **Results** by date or order reference, open individual measurements, and download CSV files.
 
-## Engineer: creating a transformer
+## Supervisor or Engineer: creating a transformer
 
 **Designs → New design**, then work through the tabs (the diagram on the right
 updates as you type; the status chip shows how many problems remain):
@@ -42,12 +42,13 @@ unaffected (230 V at 5 % = ±11.5 V).
 
 ## Quality
 
-Open an in-review revision from **Designs**. Use its tabs to inspect the saved parameters and generated test steps. Select **Approve revision** to release it for production, or **Return to Engineering** with a reason. Approval requires a different account than the author. The **Results** screen identifies the revision and operator for every saved attempt.
+Open an in-review revision from **Designs**. Use its tabs to inspect the saved parameters and generated test steps. Select **Approve revision** to release it for production, or **Return to author** with a reason. Approval requires a different account than the author. The **Results** screen identifies the revision and operator for every saved attempt.
 
 ## Maintenance and administration
 
 - **Service** has manual relay and supply controls, phase readings, live meters, and the controller console.
 - **Settings** has meter assignments, the supply mode, measurement timings and thresholds, and the simulator setting.
+- To reload the Calibration TF timing profile, select **Restore measurement defaults** under **Measurement**, then **Save settings**.
 - **Accounts** lets administrators manage all accounts. Supervisors can create operator accounts and reset operator passwords.
 - Sign in with the temporary password supplied when an account is created or reset, then choose a new password of at least four characters. Use **Change password** in the app header to update it later.
 - **Audit** shows approvals, account activity, and maintenance actions.

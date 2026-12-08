@@ -1,9 +1,11 @@
 """Steady-reading detection (meters) and averaged phase detection (bench)."""
 import time
+from threading import Barrier
 
 from dtect.config import Settings
+from dtect.engine.runner import TestRunner as Runner
 from dtect.hardware.bench import Bench
-from dtect.hardware.meters import MeterBase
+from dtect.hardware.meters import MeterBase, StableReading
 
 
 def _meter_with(values, since):
@@ -74,3 +76,37 @@ def test_phase_out_when_mostly_low():
 def test_phase_no_answer():
     r = _bench([None, None], samples=2).phase_reading()
     assert r["in_phase"] is None and r["readings"] == []
+
+
+def test_phase_sampling_stops_between_windows():
+    bench = _bench([95, 90], samples=2)
+    result = bench.phase_reading(abort=lambda: len(bench.board._p) == 1)
+    assert result["in_phase"] is None
+    assert bench.board._p == [90]
+
+
+def test_measurement_collects_voltage_and_phase_together(monkeypatch):
+    bench = _bench([95], samples=1)
+    runner = Runner(bench)
+    collecting = Barrier(3, timeout=2)
+    starts = {}
+
+    class Meter(MeterBase):
+        def wait_stable(self, n, since, *args, **kwargs):
+            starts[self.channel] = (n, since)
+            collecting.wait()
+            return StableReading(230.0 if self.channel == "v1" else 24.0, True, 0.0, n)
+
+    def phase_percent():
+        collecting.wait()
+        return 95
+
+    monkeypatch.setattr(bench.board, "phase_percent", phase_percent)
+    step = {"phase_check": True, "excitation_nominal": 230, "nominal_voltage": 24,
+            "tolerance_percent": 1, "minimum_absolute_delta": 0.02}
+    result = runner._measure(step, Meter("v1"), Meter("v2"), 230)
+
+    assert starts["v1"][0] == 3
+    assert starts["v2"][0] == bench.settings.run.samples
+    assert starts["v1"][1] == starts["v2"][1]
+    assert result["passed"] and result["measured"] == 24.0 and result["phase_percent"] == 95

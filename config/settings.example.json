@@ -16,11 +16,11 @@
     "v1_tolerance_percent": 10.0
   },
   "run": {
-    "settle_s": 2.0,
-    "samples": 5,
+    "settle_s": 1.0,
+    "samples": 4,
     "stable_tolerance_percent": 1.0,
     "stable_min_delta_v": 0.02,
-    "stable_timeout_s": 10.0,
+    "stable_timeout_s": 2.0,
     "phase_check": true,
     "phase_samples": 5,
     "phase_threshold_percent": 50.0,
