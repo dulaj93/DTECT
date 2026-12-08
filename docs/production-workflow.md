@@ -91,4 +91,4 @@ For a dedicated USB drive, mount it at a stable path and pass that path to the t
 4. Sign in with an account and password that existed in the chosen backup. If you chose the wrong dated file, use **Copies saved before a restore** to undo that restore.
 5. Reconnect the Windows share and install the daily timer on the replacement Pi.
 
-Bundled recipes are imported as drafts the first time the database is created. The real-bench workflow asks the operator to confirm each unit's setup before its barcode can start a test.
+Bundled recipes are imported as drafts the first time the database is created. The real-bench workflow asks the operator to confirm the setup once per order before its barcode can start a test.

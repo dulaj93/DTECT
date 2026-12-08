@@ -27,6 +27,11 @@ PI_UID="$(id -u "$PI_USER")"
 KIOSK_BROWSER="${KIOSK_BROWSER:-chromium}"   # chromium (default) | cog | auto
 KIOSK_URL="${KIOSK_URL:-http://localhost:8000}"
 
+if ! systemctl cat dtect.service >/dev/null 2>&1; then
+    echo "Install the backend first: sudo bash deploy/pi/setup_pi.sh" >&2
+    exit 1
+fi
+
 echo "============================================"
 echo " D-TECT — Kiosk Setup"
 echo " Install dir : $INSTALL_DIR"
@@ -61,6 +66,10 @@ done
 # ── 3. Install the kiosk systemd service ──────────────────────────────────────
 echo "[3/4] Installing dtect-kiosk.service..."
 SERVICE_FILE="/etc/systemd/system/dtect-kiosk.service"
+# Remove the old graphical.target enablement when upgrading an existing kiosk.
+if [ -f "$SERVICE_FILE" ]; then
+    systemctl disable dtect-kiosk.service
+fi
 cat > "$SERVICE_FILE" << EOF
 [Unit]
 Description=D-TECT Kiosk (fullscreen locked browser)
@@ -68,8 +77,8 @@ Description=D-TECT Kiosk (fullscreen locked browser)
 After=dtect.service systemd-user-sessions.service seatd.service systemd-logind.service dbus.socket
 Wants=dtect.service dbus.socket systemd-logind.service
 # Take tty1 over from the console login prompt (otherwise the kiosk waits forever for it).
-Conflicts=getty@tty1.service
-After=getty@tty1.service
+Conflicts=getty@tty1.service display-manager.service
+After=getty@tty1.service display-manager.service
 ConditionPathExists=/dev/tty1
 
 [Service]
@@ -95,23 +104,13 @@ Restart=always
 RestartSec=3
 
 [Install]
-WantedBy=graphical.target
+WantedBy=multi-user.target
 EOF
 
 # ── 4. Boot to the kiosk ──────────────────────────────────────────────────────
 echo "[4/4] Enabling boot-to-kiosk..."
-# Boot to the multi-user (console) target; the service grabs tty1 for the kiosk.
-systemctl set-default graphical.target >/dev/null 2>&1 || systemctl set-default multi-user.target
 systemctl daemon-reload
-# Undo the SD-card maintenance trick if it was used (it would stop the kiosk from booting).
-for CMDLINE in /boot/firmware/cmdline.txt /boot/cmdline.txt; do
-    [ -f "$CMDLINE" ] && sed -i 's/ *systemd\.unit=multi-user\.target//' "$CMDLINE"
-done
-# Enable everything BEFORE anything touches tty1: when this script is run on the Pi's own
-# screen (tty1), taking tty1 over ends this login session and this script with it.
-systemctl enable dtect-kiosk.service
-# The kiosk owns tty1 at boot; for maintenance use the app's Service → Exit to terminal.
-systemctl disable getty@tty1.service >/dev/null 2>&1 || true
+bash "$INSTALL_DIR/install_dtect_command.sh" "$(cd "$INSTALL_DIR/../.." && pwd)" "$PI_USER"
 
 echo ""
 echo "============================================"
@@ -119,19 +118,18 @@ echo " Kiosk installed."
 echo ""
 echo " Status : sudo systemctl status dtect-kiosk"
 echo " Logs   : journalctl -u dtect-kiosk -f"
-echo " Stop   : sudo systemctl stop dtect-kiosk"
-echo " Disable: sudo systemctl disable dtect-kiosk"
+echo " Stop   : dtect terminal"
+echo " Disable: dtect kiosk-off"
 echo ""
 echo " Switch engine later, e.g. to the lighter WPE browser:"
 echo "   sudo KIOSK_BROWSER=cog bash deploy/pi/setup_kiosk.sh"
 echo ""
-echo " Exit the kiosk to a console:  app → Service (Maintenance or Admin) → Exit to terminal"
+echo " Exit the kiosk to a console:  app → Service (Maintenance or Admin) → Exit to Raspberry Pi"
 echo "                               (or from a console: dtect terminal)"
 echo ""
 echo " Starting the kiosk now — if you are on the Pi's screen it switches to the app."
 echo "============================================"
 sleep 2
 
-# Last action: queue the kiosk start in systemd (--no-block). Its Conflicts= stops the tty1
-# login prompt; that may end this session, but the start is already queued and completes.
-systemctl restart --no-block dtect-kiosk.service || true
+# Last action switches the screen and may end the current graphical or tty1 session.
+exec /usr/local/bin/dtect kiosk-on

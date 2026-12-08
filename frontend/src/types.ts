@@ -187,6 +187,7 @@ export interface Meta {
   supply_levels: number[];
   relay_groups: Record<string, number[]>;
   kiosk_exit?: boolean;   // Raspberry Pi maintenance command is installed
+  terminal_exit?: boolean;
 }
 
 export interface Settings {

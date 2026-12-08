@@ -5,7 +5,7 @@
 #   dtect status            what is running, installed version, address
 #   dtect update [file]     install an update from a USB stick (dtect-update-*.tar.gz)
 #   dtect rollback          go back to the version before the last update
-#   dtect terminal          leave the kiosk now (login prompt); a reboot returns to the kiosk
+#   dtect terminal          stop the app and switch to the Pi login prompt
 #   dtect kiosk             start the kiosk now
 #   dtect kiosk-on          boot into the kiosk (normal production mode)
 #   dtect kiosk-off         boot to the login prompt (maintenance mode)
@@ -37,9 +37,9 @@ version() {
 }
 
 clear_boot_override() {
-    # Undo the SD-card trick (systemd.unit=multi-user.target in cmdline.txt), if used.
     for f in /boot/firmware/cmdline.txt /boot/cmdline.txt; do
-        [ -f "$f" ] && sed -i 's/ *systemd\.unit=multi-user\.target//' "$f"
+        [ -f "$f" ] && sed -i -e 's/ *systemd\.unit=multi-user\.target//' \
+            -e 's/ *systemd\.mask=dtect-kiosk\.service//' "$f"
     done
     return 0
 }
@@ -48,6 +48,11 @@ show_tty1() {
     # Put the login prompt on the screen and switch the display to it.
     systemctl start getty@tty1.service
     chvt 1 2>/dev/null || true
+}
+
+stop_kiosk() {
+    systemctl stop dtect-kiosk.service dtect.service
+    show_tty1
 }
 
 start_kiosk() {
@@ -93,7 +98,8 @@ apply_tree() {
 backup_now() {
     mkdir -p "$BACKUPS"
     local f="$BACKUPS/dtect-$(date +%Y%m%d-%H%M%S).tar.gz"
-    tar czf "$f" -C "$ROOT" --exclude=./.venv --exclude=./data --exclude=./.git .
+    tar czf "$f" -C "$ROOT" --exclude=./.venv --exclude=./data --exclude=./.git \
+        --exclude=./frontend/node_modules --exclude=./.pytest_cache .
     ls -1t "$BACKUPS"/dtect-* | tail -n +6 | xargs -r rm -f     # keep the last 5
     echo "$f"
 }
@@ -215,10 +221,15 @@ case "${1:-status}" in
         ;;
 
     terminal)
-        # Small pause so the app's "Exit to terminal" request can answer first.
-        sleep 1
-        systemctl stop dtect-kiosk.service 2>/dev/null || true
-        show_tty1
+        [ "$#" -eq 1 ] || die "usage: dtect terminal"
+        # Run outside the backend's service so it can stop that service cleanly.
+        exec /usr/bin/systemd-run --quiet --unit=dtect-return-to-pi --on-active=3s \
+            /usr/local/bin/dtect terminal-now
+        ;;
+
+    terminal-now)
+        [ "$#" -eq 1 ] || die "usage: dtect terminal-now"
+        stop_kiosk
         ;;
 
     poweroff)
@@ -234,6 +245,7 @@ case "${1:-status}" in
 
     kiosk-on)
         clear_boot_override
+        systemctl set-default multi-user.target
         systemctl enable dtect-kiosk.service
         systemctl disable getty@tty1.service 2>/dev/null || true
         echo "Kiosk on: the Pi boots into D-TECT."
@@ -241,11 +253,15 @@ case "${1:-status}" in
         ;;
 
     kiosk-off)
-        systemctl disable dtect-kiosk.service 2>/dev/null || true
+        systemctl disable dtect-kiosk.service dtect.service
         systemctl enable getty@tty1.service
-        systemctl stop dtect-kiosk.service 2>/dev/null || true
-        show_tty1
-        echo "Kiosk off: the Pi boots to the login prompt.  Back on:  dtect kiosk-on"
+        if systemctl cat display-manager.service >/dev/null 2>&1; then
+            systemctl set-default graphical.target
+        else
+            systemctl set-default multi-user.target
+        fi
+        stop_kiosk
+        echo "Kiosk and automatic D-TECT startup disabled. Back on: dtect kiosk-on"
         ;;
 
     *)

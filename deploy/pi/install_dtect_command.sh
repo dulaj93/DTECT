@@ -9,16 +9,15 @@ PI_USER="$2"
 
 # Root-owned copy (not a link into the repo), so the sudo rule can't be widened by editing files.
 TMP="$(mktemp)"
+RULE="$(mktemp)"
+trap 'rm -f "$TMP" "$RULE"' EXIT
 sed -e "s|@ROOT@|$ROOT|" -e "s|@PI_USER@|$PI_USER|" "$ROOT/deploy/pi/dtect.sh" > "$TMP"
-install -o root -g root -m 755 "$TMP" /usr/local/bin/dtect
-rm -f "$TMP"
 
 # Let the app exit the kiosk or power off with these exact commands.
-RULE="$(mktemp)"
 echo "$PI_USER ALL=(root) NOPASSWD: /usr/local/bin/dtect terminal, /usr/local/bin/dtect poweroff" > "$RULE"
-if visudo -cf "$RULE" >/dev/null; then
-    install -o root -g root -m 440 "$RULE" /etc/sudoers.d/dtect
-else
-    echo "  WARNING: sudo rule failed validation for Exit to terminal and System shutdown"
+if ! visudo -cf "$RULE" >/dev/null; then
+    echo "The D-TECT sudo rule failed validation. Exit to Raspberry Pi and System shutdown require it." >&2
+    exit 1
 fi
-rm -f "$RULE"
+install -o root -g root -m 755 "$TMP" /usr/local/bin/dtect
+install -o root -g root -m 440 "$RULE" /etc/sudoers.d/dtect

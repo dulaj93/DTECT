@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from dtect.api.deps import current_user, require_roles
-from dtect.api.settings import kiosk_exit_available
+from dtect.api.settings import kiosk_exit_available, terminal_exit_available
 from dtect.domain.recipe import SUPPLY_LEVELS, WIRE_COLORS, Recipe
 from dtect.domain.routing import RoutingError
 from dtect.domain.sequence import auto_assign_relays, build_steps, generate_rules, validate_recipe
@@ -31,6 +31,7 @@ def meta():
         "relay_groups": {"A1": [1, 16], "A2": [17, 32], "B": [37, 40],
                          "gates_a": [33, 34], "gates_b": [35, 36]},
         "kiosk_exit": kiosk_exit_available(),
+        "terminal_exit": terminal_exit_available(),
     }
 
 

@@ -55,14 +55,15 @@ deploy\windows\make_update.ps1 -OutDir E:\   # PC: update file from the last com
 ```bash
 # Pi, first install (files unpacked from the update file to ~/DTECT)
 sudo bash deploy/pi/setup_pi.sh      # packages, USB permissions, venv, dtect.service, dtect command
-sudo bash deploy/pi/setup_kiosk.sh   # boots straight into the fullscreen app
-# Pi, later: app → Service → Exit to terminal → log in →
+PYTHONPATH=backend .venv/bin/python -m dtect.create_admin
+sudo bash deploy/pi/setup_kiosk.sh   # enables and starts the fullscreen app
+# Pi, later: app → Service → Exit to Raspberry Pi → log in →
 dtect update                         # from the USB stick (backup + rollback: dtect rollback)
 dtect kiosk                          # back to the app
 ```
 
 Windows PCs on the network use the HTTPS address configured for D-TECT. See the [local network and account setup](docs/production-workflow.md).
-Full step-by-step (first install, updates, maintenance, backups): [docs/raspberry-pi-setup.md](docs/raspberry-pi-setup.md).
+See the [Pi setup guide](docs/raspberry-pi-setup.md), [maintenance and backup manual](docs/maintenance-guide.md), and [operator manual](docs/user-guide.md).
 
 ---
 

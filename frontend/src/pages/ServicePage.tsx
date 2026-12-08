@@ -9,10 +9,10 @@ const TABS = ["Relays", "Input supply", "Meters", "Console"] as const;
 
 export default function ServicePage() {
   const [tab, setTab] = useState<(typeof TABS)[number]>("Relays");
-  const kioskExit = useStore((s) => s.meta?.kiosk_exit);
+  const kioskExit = useStore((s) => s.meta?.terminal_exit);
   const toast = useStore((s) => s.toast);
   const exitToTerminal = () => {
-    if (!window.confirm("Stop D-TECT and return to the terminal?")) return;
+    if (!window.confirm("Stop D-TECT and return to the Raspberry Pi login prompt?")) return;
     api.post("/api/service/terminal").then(() => toast("Stopping D-TECT…")).catch(reportError);
   };
   return (
@@ -23,7 +23,7 @@ export default function ServicePage() {
           {TABS.map((t) => <button key={t} className={`tab ${tab === t ? "tab-active" : ""}`} onClick={() => setTab(t)}>{t}</button>)}
         </div>
         <div className="flex-1" />
-        {kioskExit && <button className="btn btn-sm" onClick={exitToTerminal}><SquareTerminal size={16} /> Exit to terminal</button>}
+        {kioskExit && <button className="btn btn-sm" onClick={exitToTerminal}><SquareTerminal size={16} /> Exit to Raspberry Pi</button>}
       </div>
       {tab === "Relays" && <Relays />}
       {tab === "Input supply" && <Supply />}

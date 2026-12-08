@@ -47,6 +47,7 @@ Open an in-review revision from **Designs**. Use its tabs to inspect the saved p
 ## Maintenance and administration
 
 - **Service** has manual relay and supply controls, phase readings, live meters, and the controller console.
+- On the Pi, Maintenance and Admin can choose **Service → Exit to Raspberry Pi** after finishing the order. Sign in at the Linux prompt with the Pi account. [Kiosk and maintenance manual](maintenance-guide.md)
 - **Settings** has meter assignments, the supply mode, measurement timings and thresholds, and the simulator setting.
 - To reload the Calibration TF timing profile, select **Restore measurement defaults** under **Measurement**, then **Save settings**.
 - **Accounts** lets administrators manage all accounts. Supervisors can create operator accounts and reset operator passwords.

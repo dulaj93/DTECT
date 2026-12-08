@@ -1,118 +1,53 @@
-# D-TECT on Raspberry Pi — production kiosk setup and maintenance
+# Install D-TECT on a Raspberry Pi
 
-> Developing on the Pi with VS Code instead? See [raspberry-pi-dev.md](raspberry-pi-dev.md).
+Use Raspberry Pi OS Lite (64-bit) for a dedicated station. The kiosk also supports a Pi with a desktop installed. Kiosk startup launches D-TECT and Chromium on the local screen. A D-TECT Maintenance or Administrator account can return the Pi to its Linux login prompt. [Maintenance manual](maintenance-guide.md)
 
-**Production rule: the Pi never holds GitHub (or any personal) credentials.**
-Code lives in GitHub and is edited on the PC. The Pi receives new versions on a
-**USB stick** as a single update file made from a Git commit, so every bench version
-matches a commit.
+## Prepare the Pi and installer
 
-```
-PC (Git, GitHub) ──make_update.ps1──▶ dtect-update-….tar.gz ──USB stick──▶ Pi: dtect update
-```
-
-What stays on the Pi and is never touched by an update: `config/settings.json`,
-`data/` (results), the Python environment, and recipes edited on the bench
-(an update only *adds* new recipes; it never overwrites existing ones).
-
----
-
-## 1. New Pi — first install
-
-Needs internet once (for system and Python packages), but no credentials.
-
-1. **SD card:** flash **Raspberry Pi OS Lite (64-bit)** with Raspberry Pi Imager.
-   In *OS customisation* set hostname (e.g. `dtect-1`), username/password, Wi-Fi or
-   Ethernet, timezone.
-2. **PC:** make the update file (see section 3) and copy it to a FAT32/exFAT USB stick.
-3. **Pi** (keyboard + screen), with the stick plugged in:
-
-   ```bash
-   sudo mount /dev/sda1 /mnt
-   tar xzf /mnt/dtect-update-*.tar.gz -C ~ && mv ~/dtect ~/DTECT
-   sudo umount /mnt
-   cd ~/DTECT
-   sudo bash deploy/pi/setup_pi.sh      # packages, USB rules, Python, service, dtect command
-   sudo bash deploy/pi/setup_kiosk.sh   # LAST step: the screen switches to the app
-   ```
-
-   Run `setup_kiosk.sh` last. On the Pi's own screen it ends your login and switches to the
-   app (and the Pi boots into the app from now on).
-
-4. In the app: sign in as a Maintenance or Administrator user and check the V1/V2 meter serials in **Settings**. See [account setup](production-workflow.md).
-
-The Arduino firmware (`firmware/dtect_controller`) is flashed from the PC with the
-Arduino IDE.
-
-## 2. Maintenance on the bench (no PC, no SSH)
-
-**System shutdown:** finish or cancel the test, then select **System shutdown**
-next to **Sign out** in the bench browser and confirm. The controller turns off
-the A14 relay before D-TECT requests OS shutdown. The button is available to
-Operator, Maintenance and Admin accounts. Wait for Raspberry Pi OS to finish
-shutting down before switching off the external power.
-
-On an existing installation updated directly from Git, refresh the maintenance
-command and its sudo rule. From the repo root, run this as the Pi user that runs D-TECT:
-
-```bash
-sudo bash deploy/pi/install_dtect_command.sh "$PWD" "$(id -un)"
-```
-
-**Stop D-TECT and leave the kiosk:** app → **Service** while signed in as Maintenance or Admin → **Exit to terminal** → log in. This stops the backend and the fullscreen browser. Boot settings stay as configured.
-(Only shown on the Pi. A reboot always returns to the kiosk.)
-
-Then use the `dtect` command:
-
-| Command | What it does |
-|---|---|
-| `dtect status` | what is running, installed version, address |
-| `dtect update` | install the newest update file from the plugged-in USB stick |
-| `dtect rollback` | go back to the version before the last update |
-| `dtect kiosk` | back to the app now |
-| `dtect kiosk-off` | boot to the login prompt from now on (long maintenance) |
-| `dtect kiosk-on` | boot into the app again (production) |
-
-## 3. Making an update (PC)
+1. Use Raspberry Pi Imager to install the OS. Set the hostname, network, localisation, time zone, and an operating-system account with sudo access. Keep a keyboard available for maintenance and leave Linux console auto-login disabled. [Raspberry Pi Imager documentation](https://www.raspberrypi.com/documentation/computers/imager.html)
+2. On a Windows development PC, check out the intended D-TECT commit and run the bundle command below from the repository root. The bundle includes the built frontend. The Pi can install it without a GitHub login.
+3. Copy the generated archive to a USB drive. Connect the touchscreen, keyboard, Arduino Mega and the two meters. Keep the test supply off while setting up the station.
 
 ```powershell
-cd frontend; npm run build; cd ..      # only if frontend/ changed
-git add -A
-git commit -m "describe the change"
-git push                               # keeps GitHub as the master copy
-deploy\windows\make_update.ps1 -OutDir E:\    # E: = the USB stick
+# Run from a clean checkout of the release commit. Replace E: with your USB drive.
+.\deploy\windows\make_update.ps1 -OutDir E:\
 ```
 
-The script refuses to run with uncommitted changes, and names the file with
-date and commit, e.g. `dtect-update-20261201-1814-73286f7.tar.gz`.
+## Install on a fresh Pi
 
-## 4. Installing an update (Pi)
-
-1. Plug the USB stick into the Pi.
-2. App → Service → **Exit to terminal** → log in.
-3. `dtect update` → shows the installed and new version, backs up, installs, restarts.
-4. `dtect kiosk` → back to the app. Check the version with `dtect status`.
-
-If something is wrong: `dtect rollback`. The last 5 versions are kept in
-`/var/backups/dtect/`. An update that adds Python packages needs internet; without
-it, the update undoes itself and the old version keeps running.
-
-## Backing up results
+Log in as the Pi account that will run D-TECT. Internet access is required for packages. Use `lsblk -f` to identify the USB partition. In this example it is `/dev/sda1`. Replace the archive name with the file actually on the drive. The commands assume a fresh home directory with no existing D-TECT installation.
 
 ```bash
-sudo mount /dev/sda1 /mnt
-sudo cp -r ~/DTECT/data/results /mnt/results-$(date +%F)
-sudo umount /mnt
+lsblk -f
+sudo mkdir -p /mnt/dtect-install
+sudo mount -o ro /dev/sda1 /mnt/dtect-install
+tar -xzf /mnt/dtect-install/dtect-update-YYYYMMDD-HHMM-COMMIT.tar.gz -C ~
+mv ~/dtect ~/DTECT
+sudo umount /mnt/dtect-install
+
+cd ~/DTECT
+sudo bash deploy/pi/setup_pi.sh
+PYTHONPATH=backend .venv/bin/python -m dtect.create_admin
+sudo bash deploy/pi/setup_kiosk.sh
 ```
 
-## Troubleshooting
+Run the kiosk script last. It takes over the local display and may close the current desktop or console session. The D-TECT administrator password is separate from the Pi account password. On a replacement Pi, use the temporary administrator to restore station data before creating production accounts. [Restore steps](maintenance-guide.md#recover-a-station)
 
-| Problem | Check |
-|---|---|
-| App not running | `dtect status` · `journalctl -u dtect -b` |
-| Kiosk screen black | `journalctl -u dtect-kiosk -b` |
-| Meters "open failed" | re-plug the meters (USB rule `/etc/udev/rules.d/99-unit-dmm.rules`) |
-| Controller not found | user in `dialout` (`groups`) → reboot once after setup |
-| No Exit to terminal button | `sudo bash ~/DTECT/deploy/pi/setup_pi.sh` (installs `dtect` + its sudo rule) |
-| Kiosk locked, no button | SD card on PC → `bootfs/cmdline.txt` → add ` systemd.unit=multi-user.target` to the end of the line → boot → `Alt+F2` → log in. `dtect kiosk-on` removes it again. |
-| See USB devices | `~/DTECT/.venv/bin/python ~/DTECT/tools/scan_usb.py` |
+## Commission the station
+
+1. Verify that the welcome screen and sign-in load, then log in as an administrator. Create named accounts under **Accounts** and use an independent reviewer for design approval. [Roles and approvals](production-workflow.md)
+2. In **Settings**, verify the controller connection, V1 and V2 meter serials, supply mode, and measurement defaults. Leave the meters in AC voltage mode and check both readings in **Service → Meters**. Meter assignments are station-specific. [Bench hardware](hardware.md)
+3. With the bench prepared and guarded, run the approved Calibration TF and verify voltage, phase, the result indicators, and the supply turning off at completion. If the controller needs firmware, open the sketch under `firmware/dtect_controller` in the Arduino IDE and select **Arduino Mega 2560** and its USB port. [Controller protocol and pin map](firmware-protocol.md)
+4. Finish the order. As Maintenance or Admin select **Service → Exit to Raspberry Pi**. Confirm that the Linux login prompt appears. Sign in with the Pi account and run `dtect kiosk` to return. Reboot once during commissioning to verify automatic kiosk startup.
+5. Set up and verify an off-Pi backup destination and a daily copy before releasing the station. [Backup procedure](maintenance-guide.md#back-up-station-data)
+
+## Apply kiosk startup to an existing Pi
+
+Update the checkout or install the matching USB bundle first. Finish any order and stop a manually launched backend before switching modes. From the updated checkout, run the kiosk installer as the Pi account with sudo access. It refreshes the kiosk service and maintenance command, enables kiosk startup, and switches the display.
+
+```bash
+cd ~/DTECT
+sudo bash deploy/pi/setup_kiosk.sh
+```
+
+For USB updates, rollback, terminal access, manual mode, and recovery, use the [maintenance manual](maintenance-guide.md). For development with VS Code, see [Raspberry Pi development setup](raspberry-pi-dev.md).

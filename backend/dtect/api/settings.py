@@ -3,10 +3,9 @@ from __future__ import annotations
 
 import logging
 import os
-import signal
 import subprocess
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from dtect.api.deps import local_bench, runner, service_user, station_power_user
 from dtect.config import Settings, load_settings, save_settings, simulator_forced
@@ -54,40 +53,26 @@ def _running_as_pi_service() -> bool:
         return any(line.rstrip().endswith("/dtect.service") for line in groups)
 
 
-def _shut_down(terminal: subprocess.Popen | None = None) -> None:
-    if terminal is not None:
-        _, stderr = terminal.communicate()
-        if terminal.returncode:
-            log.error("Could not return to the Pi terminal: %s", stderr.decode(errors="replace").strip())
-    # Uvicorn runs bench shutdown on SIGTERM, which systemd treats as a clean exit.
-    os.kill(os.getpid(), signal.SIGTERM)
+def terminal_exit_available() -> bool:
+    return kiosk_exit_available() and _running_as_pi_service()
 
 
 @router.post("/service/terminal", dependencies=[Depends(local_bench)])
-def exit_to_terminal(background_tasks: BackgroundTasks, r: TestRunner = Depends(runner),
-                     user=Depends(service_user)):
-    """Stop D-TECT and return to the terminal on the Pi."""
-    if not kiosk_exit_available():
-        raise HTTPException(400, "Exit to terminal only works on the Raspberry Pi kiosk")
+def exit_to_terminal(r: TestRunner = Depends(runner), user=Depends(service_user)):
+    """Schedule a return to the Pi login prompt outside the backend service."""
+    if not terminal_exit_available():
+        raise HTTPException(400, "Exit to Raspberry Pi requires the installed Raspberry Pi service")
     with r.shutdown():
+        if not r.bench.safe_off():
+            raise HTTPException(409, "Shutdown commands were not confirmed. Check the station locally.")
         workflow.record(user["id"], "station shutdown", r.bench.settings.station_name)
-        if not _running_as_pi_service():
-            background_tasks.add_task(_shut_down)
-            return {"ok": True}
-
-        # Restore the login prompt before shutting down the service that launched this command.
-        proc = subprocess.Popen(["sudo", "-n", DTECT_COMMAND, "terminal"], start_new_session=True,
-                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         try:
-            code = proc.wait(timeout=0.5)       # a refused sudo fails at once
-        except subprocess.TimeoutExpired:
-            background_tasks.add_task(_shut_down, proc)
-            return {"ok": True}
-        if code != 0:
-            err = proc.stderr.read().decode(errors="replace").strip() if proc.stderr else ""
-            raise HTTPException(500, f"Could not leave the kiosk: {err or f'exit code {code}'}. "
-                                     "Re-run: sudo bash deploy/pi/setup_pi.sh")
-        background_tasks.add_task(_shut_down)
+            subprocess.run(["sudo", "-n", DTECT_COMMAND, "terminal"], check=True,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError) as exc:
+            log.exception("Could not schedule kiosk exit")
+            raise HTTPException(500, "Could not leave the kiosk. Check the installed D-TECT maintenance command "
+                                     "and sudo rule.") from exc
         return {"ok": True}
 
 

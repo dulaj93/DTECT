@@ -276,29 +276,31 @@ def test_exit_to_terminal_needs_maintenance_and_the_pi_command(client, monkeypat
     assert r.status_code == 400 and "Raspberry Pi" in r.json()["detail"]
 
 
-@pytest.mark.parametrize("managed", [False, True])
-def test_exit_to_terminal_shuts_down_backend(client, monkeypatch, managed):
+def test_exit_to_raspberry_pi_schedules_shutdown_only_for_the_installed_service(client, monkeypatch):
     from dtect.api import settings as settings_api
 
-    monkeypatch.setattr(client.app.state.runner, "_closing", False)
-    shutdown = Mock()
-    terminal = Mock()
-    terminal.wait.side_effect = subprocess.TimeoutExpired("dtect terminal", 0.5)
-    launch_terminal = Mock(return_value=terminal)
+    sign_in(client, "admin")
+    runner = client.app.state.runner
+    launch_terminal = Mock()
+    monkeypatch.setattr(runner, "_closing", False)
     monkeypatch.setattr(settings_api, "kiosk_exit_available", lambda: True)
-    monkeypatch.setattr(settings_api, "_running_as_pi_service", lambda: managed)
-    monkeypatch.setattr(settings_api, "_shut_down", shutdown)
-    monkeypatch.setattr(settings_api.subprocess, "Popen", launch_terminal)
+    monkeypatch.setattr(settings_api, "_running_as_pi_service", lambda: False)
+    monkeypatch.setattr(settings_api.subprocess, "run", launch_terminal)
+    assert client.get("/api/meta").json()["terminal_exit"] is False
+    assert client.post("/api/service/terminal").status_code == 400
+    launch_terminal.assert_not_called()
 
-    response = client.post("/api/service/terminal")
-
-    assert response.json() == {"ok": True}
-    if managed:
-        assert launch_terminal.call_args.args[0] == ["sudo", "-n", settings_api.DTECT_COMMAND, "terminal"]
-        shutdown.assert_called_once_with(terminal)
-    else:
+    monkeypatch.setattr(settings_api, "_running_as_pi_service", lambda: True)
+    assert client.get("/api/meta").json()["terminal_exit"] is True
+    with monkeypatch.context() as unavailable:
+        unavailable.setattr(runner.bench, "safe_off", lambda: False)
+        assert client.post("/api/service/terminal").status_code == 409
+        assert runner._closing is False
         launch_terminal.assert_not_called()
-        shutdown.assert_called_once_with()
+
+    assert client.post("/api/service/terminal").json() == {"ok": True}
+    assert launch_terminal.call_args.args[0] == ["sudo", "-n", settings_api.DTECT_COMMAND, "terminal"]
+    assert runner._closing is True
 
 
 def test_pi_poweroff_requires_local_operator_and_idle_bench(client, monkeypatch):

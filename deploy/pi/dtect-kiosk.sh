@@ -18,16 +18,19 @@ URL="${KIOSK_URL:-http://localhost:8000}"
 BROWSER="${KIOSK_BROWSER:-auto}"
 
 # ── wait for the D-TECT backend before opening the browser ──────────────────────
-# (cage shows a blank screen until this returns; avoids a "can't connect" flash.)
+# Cage shows a blank screen while waiting. systemd retries if the backend is unavailable.
+ready=no
 for _ in $(seq 1 90); do
-    if command -v curl >/dev/null 2>&1; then
-        curl -sf -o /dev/null "$URL" && break
-    else
-        # No curl? fall back to a plain TCP check on the port.
-        (echo > "/dev/tcp/localhost/${URL##*:}") >/dev/null 2>&1 && break
+    if curl --fail --silent --max-time 2 --output /dev/null "${URL%/}/api/health"; then
+        ready=yes
+        break
     fi
     sleep 1
 done
+if [ "$ready" != yes ]; then
+    echo "[dtect-kiosk] ERROR: D-TECT did not become healthy at $URL" >&2
+    exit 1
+fi
 
 # ── pick the browser binary ──────────────────────────────────────────────────
 resolve() {
@@ -53,6 +56,7 @@ case "$BIN" in
         # Locked-down Chromium: fullscreen, no chrome, no navigation, GPU on.
         exec "$BIN" \
             --kiosk "$URL" \
+            --ozone-platform=wayland \
             --incognito \
             --password-store=basic \
             --noerrdialogs \
