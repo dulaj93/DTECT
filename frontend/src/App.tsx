@@ -1,4 +1,4 @@
-import { FormEvent, ReactNode, useEffect, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { ClipboardList, DatabaseBackup, FlaskConical, KeyRound, LogOut, PlayCircle, Power, Settings as SettingsIcon, Users, Wrench } from "lucide-react";
 import { api, reportError } from "./api";
@@ -17,7 +17,7 @@ import SettingsPage from "./pages/SettingsPage";
 import AccountsPage from "./pages/AccountsPage";
 import BackupsPage from "./pages/BackupsPage";
 import { startLiveConnection, useStore } from "./store";
-import { PASSWORD_MAX } from "./types";
+import { PASSWORD_MAX, SESSION_IDLE_MS } from "./types";
 import type { Meta, Role, User } from "./types";
 
 const NAV: { to: string; label: string; icon: typeof Users; roles: Role[] | "all"; station?: boolean }[] = [
@@ -87,15 +87,59 @@ export default function App() {
   const [showWelcome, setShowWelcome] = useState(true);
   const [editPassword, setEditPassword] = useState(false);
   const [poweroffRequested, setPoweroffRequested] = useState(false);
+  const initialLogout = useRef<Promise<unknown> | null>(null);
+  const role = user?.role === "superadmin" ? "admin" : user?.role;
   useEffect(() => {
-    api.get<User | null>("/api/session").then(setUser).catch(reportError).finally(() => setLoading(false));
+    initialLogout.current ??= api.post("/api/logout").catch(reportError);
+    void initialLogout.current.finally(() => setLoading(false));
     api.get<Meta>("/api/meta").then((meta) => useStore.setState({ meta })).catch(reportError);
-  }, [setUser]);
+  }, []);
   useEffect(() => {
-    if (user?.station && !user.password_change_required && ["operator", "admin", "maintenance"].includes(user.role)) {
+    if (user?.station && !user.password_change_required && role && ["operator", "admin", "maintenance"].includes(role)) {
       return startLiveConnection();
     }
-  }, [user]);
+  }, [user, role]);
+  useEffect(() => {
+    if (!user) return;
+    let lastActivity = Date.now();
+    let lastRenewal = 0;
+    let renewal: ReturnType<typeof setTimeout> | undefined;
+    let idle: ReturnType<typeof setTimeout>;
+    const endSession = () => {
+      setEditPassword(false);
+      setUser(null);
+      void api.post("/api/logout").catch(reportError);
+    };
+    const checkIdle = () => {
+      clearTimeout(idle);
+      const remaining = SESSION_IDLE_MS - (Date.now() - lastActivity);
+      if (remaining <= 0) endSession();
+      else idle = setTimeout(checkIdle, remaining);
+    };
+    const activity = () => {
+      const now = Date.now();
+      if (now - lastActivity >= SESSION_IDLE_MS) return endSession();
+      lastActivity = now;
+      if (renewal !== undefined) return;
+      renewal = setTimeout(() => {
+        renewal = undefined;
+        if (Date.now() - lastActivity >= SESSION_IDLE_MS) return endSession();
+        lastRenewal = Date.now();
+        // The server expires sessions during disconnection and revokes disabled accounts.
+        void api.post("/api/session/activity").catch(() => {});
+      }, Math.max(0, 5000 - (now - lastRenewal)));
+    };
+    const events = ["pointerdown", "pointermove", "keydown", "wheel"] as const;
+    for (const event of events) window.addEventListener(event, activity, { passive: true });
+    document.addEventListener("visibilitychange", checkIdle);
+    checkIdle();
+    return () => {
+      clearTimeout(idle);
+      clearTimeout(renewal);
+      for (const event of events) window.removeEventListener(event, activity);
+      document.removeEventListener("visibilitychange", checkIdle);
+    };
+  }, [user, setUser]);
 
   const poweroff = async () => {
     if (!window.confirm("Shut down the system? Wait for shutdown to finish before switching off the power.")) return;
@@ -136,11 +180,11 @@ export default function App() {
     <Toasts />
   </div>;
 
-  const nav = NAV.filter((item) => (item.roles === "all" || item.roles.includes(user.role))
+  const nav = NAV.filter((item) => (item.roles === "all" || (role && item.roles.includes(role)))
     && (!item.station || user.station));
   const can = (path: string) => nav.some((item) => item.to === path);
   const home = nav[0]?.to ?? "/station-required";
-  const stationControls = user.station && ["operator", "admin", "maintenance"].includes(user.role);
+  const stationControls = user.station && role && ["operator", "admin", "maintenance"].includes(role);
   return (
     <div className="h-full flex flex-col">
       {stationControls && <StatusBar />}

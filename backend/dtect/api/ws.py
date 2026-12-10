@@ -14,7 +14,7 @@ from dtect.storage import workflow
 
 log = logging.getLogger(__name__)
 router = APIRouter()
-BENCH_ROLES = ("operator", "admin", "maintenance")
+BENCH_ROLES = ("operator", *workflow.SERVICE_ROLES)
 
 
 class Hub:

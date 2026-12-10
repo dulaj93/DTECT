@@ -40,7 +40,7 @@ export default function RecipeEditor() {
   const isNew = id === "new";
   const user = useStore((s) => s.user);
   const canCreate = !!user && designAuthorRoles.includes(user.role);
-  const canReview = user?.role === "quality" || user?.role === "admin";
+  const canReview = user?.role === "quality" || user?.role === "admin" || user?.role === "superadmin";
   const [design, setDesign] = useState<RecipeSummary>();
   const [comment, setComment] = useState("");
   const canEdit = canCreate && (user?.role !== "supervisor" || isNew || design?.author === user.id);

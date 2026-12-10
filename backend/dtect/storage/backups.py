@@ -17,11 +17,12 @@ from dtect.domain.recipe import Recipe
 from dtect.storage import windows_backup, workflow
 
 APP_ID = int.from_bytes(b"DTBK", "big")
-FORMAT = 2
+FORMAT = 3
 MAX_UPLOAD_BYTES = 1024**3
 TABLES = {
     "accounts": "id, password, role, active, password_change_required",
     "designs": "id, revision, status, payload, author, modified, reviewer, comment",
+    "disabled_designs": "id",
     "attempts": "id, day, payload",
     "audit": "number, at, actor, action, target",
 }
@@ -80,7 +81,7 @@ def snapshot(path: Path) -> None:
         source.backup(target, pages=256)
         target.execute("PRAGMA journal_mode = DELETE")
         target.execute("PRAGMA secure_delete = ON")
-        if not target.execute("SELECT 1 FROM accounts WHERE role = 'admin' AND active = 1").fetchone():
+        if not target.execute("SELECT 1 FROM accounts WHERE role IN ('admin', 'superadmin') AND active = 1").fetchone():
             raise ValueError("Create an administrator before making a recovery copy.")
         with target:
             target.execute("DELETE FROM sessions")
@@ -242,6 +243,17 @@ def copy_saved(location: str, name: str, target: Path) -> None:
         copy_windows_saved(destination, name, target)
 
 
+def delete_saved(location: str, name: str) -> None:
+    if not NAME.fullmatch(name):
+        raise FileNotFoundError(name)
+    destination = windows_backup.load() if location == "external" else None
+    if destination is None:
+        saved_file(location, name).unlink()
+    else:
+        with windows_backup.connect(destination) as share:
+            share.remove(name)
+
+
 def copy_windows_saved(destination: windows_backup.Destination, name: str, target: Path) -> None:
     if not NAME.fullmatch(name):
         raise FileNotFoundError(name)
@@ -253,26 +265,35 @@ def _validate(src: sqlite3.Connection) -> int:
     src.execute("PRAGMA trusted_schema = OFF")
     version = src.execute("PRAGMA user_version").fetchone()[0]
     if (src.execute("PRAGMA application_id").fetchone() != (APP_ID,)
-            or version not in (1, FORMAT)
+            or version not in (1, 2, FORMAT)
             or src.execute("PRAGMA integrity_check").fetchone() != ("ok",)):
         raise ValueError("Choose a valid D-TECT recovery file created by this backup feature.")
     tables = {row[1] for row in src.execute("PRAGMA table_list") if row[0] == "main" and row[2] == "table"}
-    if not TABLES.keys() <= tables:
+    required = TABLES.keys() if version == FORMAT else TABLES.keys() - {"disabled_designs"}
+    if not required <= tables:
         raise ValueError("The recovery file is missing D-TECT data.")
     admins = 0
-    columns = TABLES["accounts"] if version == FORMAT else "id, password, role, active, 0"
+    columns = "id, password, role, active, 0" if version == 1 else TABLES["accounts"]
+    owners = 0
     for account, hashed, role, active, change_required in src.execute(f"SELECT {columns} FROM accounts"):
         if (not isinstance(account, str) or not re.fullmatch(r"[a-z0-9_.-]{1,40}", account)
                 or not isinstance(hashed, str) or not hashed.startswith("$argon2id$")
                 or role not in workflow.ROLES or active not in (0, 1) or change_required not in (0, 1)):
             raise ValueError("The recovery file has an invalid user account.")
-        admins += role == "admin" and active == 1
+        if role == "superadmin":
+            owners += 1
+            if owners > 1 or workflow.account_id(account) != workflow.SUPERADMIN_ID:
+                raise ValueError("The recovery file has an invalid superadmin account.")
+        admins += role in workflow.ADMIN_ROLES and active == 1
     if not admins:
         raise ValueError("The recovery file must contain an active administrator.")
     for design_id, revision, state, payload in src.execute("SELECT id, revision, status, payload FROM designs"):
         if (not isinstance(revision, int) or revision < 1 or state not in ("draft", "review", "approved", "superseded")
                 or Recipe.model_validate_json(payload).transformer_id != design_id):
             raise ValueError("The recovery file has an invalid design revision.")
+    if version == FORMAT and src.execute("""SELECT 1 FROM disabled_designs AS d
+        WHERE d.id IS NULL OR NOT EXISTS (SELECT 1 FROM designs WHERE id = d.id)""").fetchone():
+        raise ValueError("The recovery file has an invalid disabled design.")
     for result_id, day, payload in src.execute("SELECT id, day, payload FROM attempts"):
         result = json.loads(payload)
         if (not isinstance(result, dict) or not isinstance(result.get("steps"), list)
@@ -288,15 +309,24 @@ def restore(path: Path, actor: str, label: str) -> Path:
         with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro&immutable=1", uri=True)) as src:
             version = _validate(src)
             with workflow.database(write=True) as live:
+                owner = live.execute("SELECT * FROM accounts WHERE role = 'superadmin'").fetchone()
+                incoming_owner = src.execute("SELECT 1 FROM accounts WHERE role = 'superadmin'").fetchone()
+                if (owner or incoming_owner) and (not owner or actor != owner["id"]):
+                    raise PermissionError("Only the station superadmin can replace data from a backup.")
                 recovery = _publish(recovery_folder(), f"dtect-recovery-{stamp()}.sqlite3")
                 live.execute("DELETE FROM sessions")
                 live.execute("DELETE FROM login_failures")
                 for table, columns in TABLES.items():
                     live.execute(f"DELETE FROM {table}")
+                    if table == "disabled_designs" and version < FORMAT:
+                        continue
                     placeholders = ", ".join("?" for _ in columns.split(","))
                     source_columns = "id, password, role, active, 0" if table == "accounts" and version == 1 else columns
-                    live.executemany(f"INSERT INTO {table} ({columns}) VALUES ({placeholders})",
-                                     src.execute(f"SELECT {source_columns} FROM {table}"))
+                    rows = src.execute(f"SELECT {source_columns} FROM {table}")
+                    if table == "accounts" and owner:
+                        live.execute(f"INSERT INTO accounts ({columns}) VALUES ({placeholders})", tuple(owner))
+                        rows = (row for row in rows if workflow.account_id(row[0]) != workflow.SUPERADMIN_ID)
+                    live.executemany(f"INSERT INTO {table} ({columns}) VALUES ({placeholders})", rows)
                 workflow.audit(live, actor, "backup restored", label)
             return recovery
     except (sqlite3.Error, TypeError) as exc:

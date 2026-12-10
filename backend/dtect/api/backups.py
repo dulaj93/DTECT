@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
-from dtect.api.deps import require_roles, runner, service_user
+from dtect.api.deps import require_roles, runner, service_user, superadmin_user
 from dtect.engine.runner import RunError, TestRunner
 from dtect.storage import backups, windows_backup, workflow
 
@@ -32,8 +32,10 @@ def _storage_error(exc: Exception) -> HTTPException:
 
 
 @router.get("")
-def status(_=Depends(service_user)):
-    return backups.status()
+def status(user=Depends(service_user)):
+    with workflow.database() as db:
+        owner = db.execute("SELECT 1 FROM accounts WHERE role = 'superadmin'").fetchone()
+    return {**backups.status(), "can_restore": user["role"] == "superadmin" or owner is None}
 
 
 @router.get("/destination")
@@ -125,6 +127,18 @@ def get_file(location: Location, name: str, user=Depends(service_user)):
                         background=BackgroundTask(staged.unlink, missing_ok=True) if staged else None)
 
 
+@router.delete("/files/{location}/{name}")
+def delete_file(location: Location, name: str, user=Depends(superadmin_user)):
+    try:
+        backups.delete_saved(location, name)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "Backup file not found.") from exc
+    except OSError as exc:
+        raise _storage_error(exc) from exc
+    workflow.record(user["id"], "backup deleted", name)
+    return {"ok": True}
+
+
 def _apply(path: Path, label: str, r: TestRunner, request: Request) -> JSONResponse:
     token = request.cookies.get(workflow.COOKIE, "")
     try:
@@ -136,6 +150,8 @@ def _apply(path: Path, label: str, r: TestRunner, request: Request) -> JSONRespo
                 raise RunError("Turn off the manual outputs before restoring a backup.")
             recovery = backups.restore(path, user["id"], label)
             r.finish()
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
     except OSError as exc:
         raise _storage_error(exc) from exc
     response = JSONResponse({"recovery": recovery.name})

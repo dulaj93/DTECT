@@ -1,13 +1,13 @@
 # D-TECT accounts and local network setup
 
-## Create the first administrator
+## Set up the station superadmin
 
 Run these commands as the same operating system user that runs D-TECT. The command prompts for a password and creates the local database before the first sign-in.
 
 ```bash
 cd /home/pi/DTECT
 .venv/bin/python -m pip install -r backend/requirements.txt
-PYTHONPATH=backend .venv/bin/python -m dtect.create_admin
+PYTHONPATH=backend .venv/bin/python -m dtect.create_admin --superadmin
 ```
 
 For an offline Pi, prepare a wheelhouse on a connected machine with compatible Python and Raspberry Pi architecture. Copy it into `/home/pi/DTECT/wheelhouse`. Use `--no-index --find-links wheelhouse` for the manual installation. The Pi update command also uses that wheelhouse when it installs changed requirements.
@@ -16,10 +16,16 @@ For a standalone Windows development copy, start it once to install its dependen
 
 ```powershell
 $env:PYTHONPATH = "backend"
-.venv\Scripts\python.exe -m dtect.create_admin
+.venv\Scripts\python.exe -m dtect.create_admin --superadmin
 ```
 
-Start D-TECT manually as usual. Open `http://localhost:8000` on the Pi, sign in with the temporary administrator password, and choose your own password. Provision named accounts under **Accounts**. Give the Supervisor role to staff who create operator accounts and reset operator passwords. Assign the Engineer and Quality roles to different people. Use a separate storage directory for simulator training so training approvals and attempts stay outside the production database. For example, create a training directory, copy the bundled recipes into it, and set these variables before creating its administrator or starting Uvicorn:
+The command provisions **T07254** with a temporary password. Use the same command from the station terminal to reset that password. On upgrade, an existing T07254 account keeps its password and receives the Superadmin role. New stations can start with this single account and add regular administrators from **Accounts**.
+
+Start D-TECT and sign in as **T07254** to choose a new password. The sign-in form also accepts `t07254` and `T7254` with the same password. Reloading a D-TECT tab signs out the browser session. A session also expires after 15 minutes of inactivity.
+
+Superadmin can permanently delete accounts, designs and their revisions, test results, audit entries, and saved backups. Regular administrators can disable designs and other accounts. Supervisors can disable designs and manage operator accounts. Disabling a design blocks new tests and keeps its revisions and results. Use separate Engineer and Quality accounts for design approval.
+
+Use a separate storage directory for simulator training so training approvals and attempts stay outside the production database. For example, create a training directory, copy the bundled recipes into it, and set these variables before creating its administrator or starting Uvicorn:
 
 ```bash
 mkdir -p /home/pi/DTECT/data/training
@@ -61,7 +67,7 @@ Bind Uvicorn to loopback on port 8000 and trust forwarded headers only from the 
 
 ## Backups and recovery
 
-The **Backups** screen is available to Maintenance and Admin. **Download current backup** saves one recovery file to the browser's computer. **Save backup now** writes a copy to the configured backup storage. The screen lists saved copies, shows the last daily check, and accepts a recovery file uploaded from another computer.
+The **Backups** screen is available to Maintenance, Admin, and Superadmin. **Download current backup** saves one recovery file to the browser's computer. **Save backup now** writes a copy to the configured backup storage. Once T07254 is provisioned, Superadmin restores recovery copies and keeps the station's current Superadmin password across restores.
 
 A recovery file includes transformer design revisions and approvals, test results, named accounts with their password hashes, and audit history. Historical JSON results are imported once so they are included. Keep access to the backup folder restricted. Bench-specific settings in `config/settings.json` can be copied separately if you need to preserve meter assignments or calibrations.
 

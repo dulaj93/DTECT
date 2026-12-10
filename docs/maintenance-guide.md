@@ -32,9 +32,9 @@ A recovery file contains the SQLite station database, including design revisions
 
 ## Recover a station
 
-1. On a new Pi, install D-TECT and create a temporary administrator. Copy the chosen recovery file to a computer or drive accessible to the browser. [Fresh-Pi procedure](raspberry-pi-setup.md)
-2. Finish the order and turn off the test outputs. In **Backups**, choose **Restore** for a saved copy or upload the recovery file. Confirm the replacement. D-TECT saves a recovery copy of the current database before applying the selected backup.
-3. Sign in with an account from the restored database. Check the expected designs and recent results. Use **Copies saved before a restore** if you need to undo the replacement.
+1. On a new Pi, install D-TECT and set up **T07254** as Superadmin. Copy the chosen recovery file to a computer or drive accessible to the browser. [Fresh-Pi procedure](raspberry-pi-setup.md)
+2. Finish the order and turn off the test outputs. Sign in as Superadmin, then choose **Restore** in **Backups** or upload the recovery file. Confirm the replacement. D-TECT saves a recovery copy of the current database before applying the selected backup.
+3. Sign in with the station's current Superadmin password. Check the expected designs and recent results. Use **Copies saved before a restore** if you need to undo the replacement.
 4. Re-enter the backup destination, confirm the timer, and recheck meter assignments, supply mode, and the calibration transformer before production. If you copy `config/settings.json` from the old Pi, stop the backend first and validate the settings against the hardware connected to the replacement Pi.
 
 ## Troubleshooting

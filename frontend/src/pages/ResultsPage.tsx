@@ -21,6 +21,7 @@ interface FullResult extends ResultSummary {
 
 export default function ResultsPage() {
   const run = useStore((s) => s.run);
+  const superadmin = useStore((s) => s.user?.role === "superadmin");
   const [params, setParams] = useSearchParams();
   const order = params.get("order_ref")?.trim() ?? "";
   const [orderDraft, setOrderDraft] = useState(order);
@@ -29,6 +30,8 @@ export default function ResultsPage() {
   const [query, setQuery] = useState("");
   const [data, setData] = useState<{ filter: string; rows: ResultSummary[] }>();
   const [open, setOpen] = useState<FullResult | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [refresh, setRefresh] = useState(0);
   const filter = order ? `order=${order}` : `day=${day}`;
   const rows = data?.filter === filter ? data.rows : null;
   const currentOrder = run?.order_ref === order && run.order_id && (run.state === "idle" || run.state === "done");
@@ -43,7 +46,7 @@ export default function ResultsPage() {
       if (!d.length) setData({ filter: "day=", rows: [] });
     }).catch(reportError);
     return () => { current = false; };
-  }, [order, run?.result_id]);
+  }, [order, run?.result_id, refresh]);
   useEffect(() => { setOrderDraft(order); setOpen(null); }, [order]);
   useEffect(() => {
     if (!order && !day) return;
@@ -55,9 +58,18 @@ export default function ResultsPage() {
         .catch((e) => { if (current) reportError(e); });
     }, query ? 200 : 0);
     return () => { current = false; clearTimeout(t); };
-  }, [day, order, filter, query, run?.result_id]);
+  }, [day, order, filter, query, run?.result_id, refresh]);
 
   const show = (id: string) => api.get<FullResult>(`/api/results/${id}`).then(setOpen).catch(reportError);
+  const remove = async (result: FullResult) => {
+    if (!window.confirm(`Permanently delete this test result for ${result.serial}?`)) return;
+    setDeleting(true);
+    try {
+      await api.del(`/api/results/${result.result_id}`);
+      setOpen(null);
+      setRefresh((value) => value + 1);
+    } catch (e) { reportError(e); } finally { setDeleting(false); }
+  };
   const count = (verdict: string) => rows?.filter((r) => r.verdict === verdict).length ?? 0;
 
   return (
@@ -135,7 +147,8 @@ export default function ResultsPage() {
         </>
       )}
 
-      {open && <ResultDetail r={open} onClose={() => setOpen(null)} />}
+      {open && <ResultDetail r={open} onClose={() => setOpen(null)} deleting={deleting}
+        onDelete={superadmin ? () => remove(open) : undefined} />}
     </div>
   );
 }
@@ -146,7 +159,9 @@ function Verdict({ v }: { v: string }) {
     : <span className="chip bg-fail-100 text-fail-700"><XCircle size={14} /> {v}</span>;
 }
 
-function ResultDetail({ r, onClose }: { r: FullResult; onClose: () => void }) {
+function ResultDetail({ r, onClose, deleting, onDelete }: {
+  r: FullResult; onClose: () => void; deleting: boolean; onDelete?: () => void;
+}) {
   return (
     <Modal wide onClose={onClose} title={<span className="flex items-center gap-3">{r.serial} <Verdict v={r.verdict} /></span>}>
       <div className="grid grid-cols-4 gap-3 text-sm mb-4">
@@ -188,6 +203,7 @@ function ResultDetail({ r, onClose }: { r: FullResult; onClose: () => void }) {
       <div className="flex gap-3 no-print">
         <a className="btn" href={`/api/results/${r.result_id}/csv`}><Download size={18} /> Download CSV</a>
         <button className="btn" onClick={() => window.print()}><Printer size={18} /> Print</button>
+        {onDelete && <button className="btn btn-danger" disabled={deleting} onClick={onDelete}>Delete result</button>}
       </div>
     </Modal>
   );

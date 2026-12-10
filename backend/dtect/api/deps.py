@@ -31,7 +31,7 @@ def current_user(user=Depends(session_user)) -> dict:
 
 def require_roles(*roles: str):
     def allowed(user=Depends(current_user)):
-        if user["role"] not in roles:
+        if user["role"] not in roles and not (user["role"] == "superadmin" and "admin" in roles):
             raise HTTPException(403, "Your role cannot perform this action")
         return user
 
@@ -49,3 +49,4 @@ def local_bench(request: Request) -> None:
 
 service_user = require_roles(*workflow.SERVICE_ROLES)
 production_user = require_roles("operator", "admin")
+superadmin_user = require_roles("superadmin")

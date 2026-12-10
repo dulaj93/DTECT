@@ -77,6 +77,7 @@ class TestRunner:
         self.order_ref: str | None = None
         self.order_id: str | None = None
         self.scan_permit: str | None = None
+        self._pause_after_run = False
         self._scan_ids.clear()
         self.session = {"tested": 0, "passed": 0, "failed": 0}
 
@@ -281,6 +282,7 @@ class TestRunner:
                 raise RunError("The approval changed. Select the current design revision.")
             self.bench.set_result_indicator(None)
             self.scan_permit = None
+            self._pause_after_run = False
             self._abort.clear()
             self.state = "running"
             self.started_at = datetime.now().isoformat(timespec="seconds")
@@ -297,6 +299,15 @@ class TestRunner:
             self.state = "idle" if self.state == "confirm" else self.state
         self._notify()
         return self.snapshot()
+
+    def sign_out(self, operator: str) -> None:
+        with self._lock:
+            if self.operator != operator:
+                return
+            if self.state == "running":
+                self._pause_after_run = True
+            else:
+                self.cancel()
 
     def stop(self, emergency: bool = False, *, disclose: bool = True) -> dict:
         with self._lock:
@@ -461,7 +472,7 @@ class TestRunner:
                     self.session["passed" if self.verdict == "PASS" else "failed"] += 1
                     if not self._show_result_indicator(self.verdict):
                         self.notes.append("The controller did not confirm the result indicator.")
-                    if self.order_id:
+                    if self.order_id and not self._pause_after_run:
                         self.scan_permit = str(uuid4())
                 self.state = "done"
             self._notify()

@@ -1,5 +1,6 @@
-export type Role = "operator" | "supervisor" | "engineer" | "quality" | "maintenance" | "admin";
+export type Role = "operator" | "supervisor" | "engineer" | "quality" | "maintenance" | "admin" | "superadmin";
 export interface User { id: string; role: Role; station: boolean; password_change_required: boolean }
+export const SESSION_IDLE_MS = 15 * 60 * 1000;
 export const PASSWORD_MIN = 4;
 export const PASSWORD_MAX = 128;
 
@@ -60,6 +61,7 @@ export interface Recipe {
 }
 
 export interface RecipeSummary {
+  disabled?: boolean;
   revision: number;
   status: "draft" | "review" | "approved" | "superseded";
   author: string;

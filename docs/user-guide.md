@@ -54,7 +54,8 @@ Open an in-review revision from **Designs**. Use its tabs to inspect the saved p
 - On the Pi, Maintenance and Admin can choose **Service → Exit to Raspberry Pi** after finishing the order. Sign in at the Linux prompt with the Pi account. [Kiosk and maintenance manual](maintenance-guide.md)
 - **Settings** has meter assignments, the supply mode, measurement timings and thresholds, and the simulator setting. **Save settings** applies the changes to all accounts on the station and preserves them across restarts.
 - To reload the Calibration TF timing profile, select **Restore measurement defaults** under **Measurement**, then **Save settings**.
-- **Accounts** lets administrators manage all accounts. Supervisors can create operator accounts and reset operator passwords.
+- **Accounts** lets administrators disable other accounts. Supervisors can create, disable, and reset passwords for operator accounts. Admins and supervisors can disable designs from **Designs**.
+- **Superadmin** is the T07254 account. It has the Admin permissions and can permanently delete accounts, designs, saved results, audit entries, and backup copies.
 - Sign in with the temporary password supplied when an account is created or reset, then choose a new password of at least four characters. Use **Change password** in the app header to update it later.
 - **Audit** shows approvals, account activity, and maintenance actions.
 - **Backups** lets Maintenance and Admin check their daily copies, download a backup, or restore designs, results, and users. See [backup and recovery setup](production-workflow.md#backups-and-recovery).

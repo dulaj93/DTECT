@@ -55,7 +55,7 @@ deploy\windows\make_update.ps1 -OutDir E:\   # PC: update file from the last com
 ```bash
 # Pi, first install (files unpacked from the update file to ~/DTECT)
 sudo bash deploy/pi/setup_pi.sh      # packages, USB permissions, venv, dtect.service, dtect command
-PYTHONPATH=backend .venv/bin/python -m dtect.create_admin
+PYTHONPATH=backend .venv/bin/python -m dtect.create_admin --superadmin
 sudo bash deploy/pi/setup_kiosk.sh   # enables and starts the fullscreen app
 # Pi, later: app → Service → Exit to Raspberry Pi → log in →
 dtect update                         # from the USB stick (backup + rollback: dtect rollback)

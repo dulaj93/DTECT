@@ -11,7 +11,9 @@ interface Audit { number: number; at: number; actor: string; action: string; tar
 const roles: Role[] = ["operator", "supervisor", "engineer", "quality", "maintenance", "admin"];
 
 export default function AccountsPage({ auditOnly = false }) {
-  const supervisor = useStore((s) => s.user?.role === "supervisor");
+  const user = useStore((s) => s.user);
+  const supervisor = user?.role === "supervisor";
+  const superadmin = user?.role === "superadmin";
   const toast = useStore((s) => s.toast);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [audit, setAudit] = useState<Audit[]>([]);
@@ -22,8 +24,9 @@ export default function AccountsPage({ auditOnly = false }) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const load = () => api.get<Account[]>("/api/accounts").then(setAccounts).catch(reportError);
+  const loadAudit = () => api.get<Audit[]>("/api/audit").then(setAudit).catch(reportError);
   useEffect(() => {
-    if (auditOnly) api.get<Audit[]>("/api/audit").then(setAudit).catch(reportError);
+    if (auditOnly) loadAudit();
     else load();
   }, [auditOnly]);
 
@@ -38,25 +41,49 @@ export default function AccountsPage({ auditOnly = false }) {
   const save = async (event: FormEvent) => {
     event.preventDefault();
     const account = id.trim().toLowerCase();
-    if (!selected && accounts.some((entry) => entry.id === account)) return reportError(new Error("That account already exists"));
+    const canonical = (value: string) => value.replace(/^t([0-9]{1,5})$/, (_, digits: string) => `t${digits.padStart(5, "0")}`);
+    if (!selected && accounts.some((entry) => canonical(entry.id) === canonical(account))) {
+      return reportError(new Error("That account already exists"));
+    }
     setBusy(true);
     try {
-      await api.put(`/api/accounts/${encodeURIComponent(account)}`, {
+      const saved = await api.put<{ id: string }>(`/api/accounts/${encodeURIComponent(account)}`, {
         role: supervisor ? "operator" : role, active, password: password || null,
       });
       toast(password ? "Temporary password saved. The user will change it at sign-in." : "Account updated", "success");
       setPassword("");
-      setSelected(account);
+      setId(saved.id);
+      setSelected(saved.id);
       await load();
+    } catch (e) { reportError(e); } finally { setBusy(false); }
+  };
+
+  const remove = async () => {
+    if (!window.confirm(`Permanently delete account ${selected}? Historical results will keep the recorded account ID.`)) return;
+    setBusy(true);
+    try {
+      await api.del(`/api/accounts/${encodeURIComponent(selected)}`);
+      select();
+      await load();
+    } catch (e) { reportError(e); } finally { setBusy(false); }
+  };
+  const removeAuditEntry = async (number: number) => {
+    if (!window.confirm(`Permanently delete audit entry ${number}? This deletion will be recorded.`)) return;
+    setBusy(true);
+    try {
+      await api.del(`/api/audit/${number}`);
+      await loadAudit();
     } catch (e) { reportError(e); } finally { setBusy(false); }
   };
 
   if (auditOnly) return <section className="p-5 max-w-5xl mx-auto">
     <h1 className="text-2xl font-bold mb-4">Audit history</h1>
     <div className="card overflow-auto"><table className="grid-table">
-      <thead><tr><th>Time</th><th>Account</th><th>Action</th><th>Target</th></tr></thead>
+      <thead><tr><th>Time</th><th>Account</th><th>Action</th><th>Target</th>{superadmin && <th />}</tr></thead>
       <tbody>{audit.map((row) => <tr key={row.number}><td>{new Date(row.at * 1000).toLocaleString()}</td>
-        <td>{row.actor}</td><td>{row.action}</td><td>{row.target}</td></tr>)}</tbody>
+        <td>{row.actor}</td><td>{row.action}</td><td>{row.target}</td>
+        {superadmin && <td><button className="btn btn-sm btn-danger" disabled={busy} onClick={() => removeAuditEntry(row.number)}>Delete</button></td>}
+      </tr>)}</tbody>
     </table></div>
   </section>;
 
@@ -65,7 +92,8 @@ export default function AccountsPage({ auditOnly = false }) {
     <div className="grid grid-cols-2 gap-5">
       <div className="card p-4 space-y-2">
         <button className="btn" disabled={busy} onClick={() => select()}>{supervisor ? "New operator" : "New account"}</button>
-        {accounts.map((account) => <button key={account.id} className="btn w-full justify-between" disabled={busy} onClick={() => select(account)}>
+        {accounts.map((account) => <button key={account.id} className="btn w-full justify-between"
+          disabled={busy || account.id === user?.id || account.role === "superadmin"} onClick={() => select(account)}>
           <span>{account.id}</span><span className="capitalize">{account.role}{!account.active && " · Disabled"}
             {!!account.password_change_required && " · Password setup pending"}</span>
         </button>)}
@@ -81,17 +109,20 @@ export default function AccountsPage({ auditOnly = false }) {
         </select></label>}
         <div>
           <label htmlFor="manage-account-password" className="label">
-            {selected && !supervisor ? "Temporary password (optional)" : "Temporary password"}
+            {selected ? "Temporary password (optional)" : "Temporary password"}
           </label>
           <TouchInput id="manage-account-password" keyboardLabel="Temporary password keyboard" className="input"
             type="password" autoComplete="new-password" minLength={PASSWORD_MIN} maxLength={PASSWORD_MAX}
-            disabled={busy} required={!selected || supervisor} value={password} onValueChange={setPassword} />
+            disabled={busy} required={!selected} value={password} onValueChange={setPassword} />
           <p className="mt-1 text-sm text-slate-600">Use at least {PASSWORD_MIN} characters. The user chooses their own password after signing in.</p>
         </div>
-        {!supervisor && <label className="flex gap-2"><input type="checkbox" checked={active} disabled={!selected || busy}
-          onChange={(e) => setActive(e.target.checked)} /> Active account</label>}
-        <button className="btn btn-primary" disabled={busy || ((supervisor || !selected || !!password) && password.length < PASSWORD_MIN)}
-          onPointerDown={keepTouchInputFocus}>{supervisor && selected ? "Reset password" : "Save account"}</button>
+        <label className="flex gap-2"><input type="checkbox" checked={active} disabled={!selected || busy}
+          onChange={(e) => setActive(e.target.checked)} /> Active account</label>
+        <div className="flex gap-2">
+          <button className="btn btn-primary" disabled={busy || ((!selected || !!password) && password.length < PASSWORD_MIN)}
+            onPointerDown={keepTouchInputFocus}>Save account</button>
+          {superadmin && selected && <button type="button" className="btn btn-danger" disabled={busy} onClick={remove}>Delete account</button>}
+        </div>
       </form>
     </div>
   </section>;

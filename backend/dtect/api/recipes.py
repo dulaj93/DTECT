@@ -6,7 +6,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from dtect.api.deps import current_user, require_roles
+from dtect.api.deps import current_user, require_roles, superadmin_user
 from dtect.api.settings import kiosk_exit_available, terminal_exit_available
 from dtect.domain.recipe import SUPPLY_LEVELS, WIRE_COLORS, Recipe
 from dtect.domain.routing import RoutingError
@@ -16,11 +16,16 @@ from dtect.storage import workflow as store
 router = APIRouter(prefix="/api", tags=["designs"])
 editor = require_roles(*store.DESIGN_AUTHOR_ROLES)
 designer = require_roles(*store.DESIGN_ROLES)
+design_manager = require_roles("supervisor", "admin")
 
 
 class Review(BaseModel):
     action: Literal["submit", "approve", "return"]
     comment: str = Field(default="", max_length=1000)
+
+
+class DesignAvailability(BaseModel):
+    enabled: bool
 
 
 @router.get("/meta")
@@ -46,6 +51,7 @@ def list_recipes(approved: bool = False, user=Depends(current_user)):
             "supply_level": recipe.test.supply_level, "windings": len(recipe.windings),
             "steps": len(build_steps(recipe)), "modified": row["modified"],
             "revision": row["revision"], "status": row["status"], "author": row["author"],
+            "disabled": bool(row["disabled"]),
             "reviewer": row["reviewer"], "comment": row["comment"],
             "problems": sum(issue.level == "error" for issue in validate_recipe(recipe)),
         })
@@ -74,9 +80,23 @@ def save_recipe(transformer_id: str, recipe: Recipe, base: int | None = Query(de
     return {"recipe": recipe.to_json(), "revision": revision, "issues": validate_recipe(recipe)}
 
 
+@router.put("/recipes/{transformer_id}/availability")
+def availability(transformer_id: str, body: DesignAvailability, user=Depends(design_manager)):
+    if not store.set_design_enabled(transformer_id, body.enabled, user["id"]):
+        raise HTTPException(404, "Design not found")
+    return {"ok": True}
+
+
+@router.delete("/recipes/{transformer_id}")
+def delete_recipe(transformer_id: str, user=Depends(superadmin_user)):
+    if not store.delete_design(transformer_id, user["id"]):
+        raise HTTPException(404, "Design not found")
+    return {"ok": True}
+
+
 @router.post("/recipes/{transformer_id}/{revision}/review")
 def review(transformer_id: str, revision: int, body: Review, user=Depends(designer)):
-    roles = store.DESIGN_AUTHOR_ROLES if body.action == "submit" else ("quality", "admin")
+    roles = store.DESIGN_AUTHOR_ROLES if body.action == "submit" else ("quality", *store.ADMIN_ROLES)
     if user["role"] not in roles:
         raise HTTPException(403, "Your role cannot perform this design transition")
     try:

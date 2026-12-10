@@ -8,6 +8,7 @@ import { useStore } from "../store";
 
 interface Copy { name: string; size: number; at: number }
 interface BackupStatus {
+  can_restore: boolean;
   mount: string;
   mounted: boolean;
   daily: { at: string; error: string | null } | null;
@@ -83,7 +84,9 @@ function WindowsDestination({ onSave }: { onSave: () => Promise<void> }) {
 
 export default function BackupsPage() {
   const toast = useStore((s) => s.toast);
-  const admin = useStore((s) => s.user?.role === "admin");
+  const role = useStore((s) => s.user?.role);
+  const superadmin = role === "superadmin";
+  const admin = role === "admin" || superadmin;
   const running = useStore((s) => s.run?.state === "running" || s.run?.state === "confirm");
   const [status, setStatus] = useState<BackupStatus>();
   const [ready, setReady] = useState<Restore>();
@@ -104,6 +107,15 @@ export default function BackupsPage() {
   const choose = (restore: Restore) => {
     setError("");
     setReady(restore);
+  };
+
+  const remove = async (location: Location, name: string) => {
+    if (!window.confirm(`Permanently delete backup ${name}?`)) return;
+    setBusy(true);
+    try {
+      await api.del(`${base}/files/${location}/${encodeURIComponent(name)}`);
+      await load();
+    } catch (e) { reportError(e); } finally { setBusy(false); }
   };
 
   const restore = async () => {
@@ -140,8 +152,9 @@ export default function BackupsPage() {
             <a className="btn btn-sm" href={`${base}/files/${location}/${encodeURIComponent(copy.name)}`}>
               <Download size={16} /> Download
             </a>
-            <button className="btn btn-sm" disabled={running || busy}
-              onClick={() => choose({ name: copy.name, location })}><RotateCcw size={15} /> Restore</button>
+            {status?.can_restore && <button className="btn btn-sm" disabled={running || busy}
+              onClick={() => choose({ name: copy.name, location })}><RotateCcw size={15} /> Restore</button>}
+            {superadmin && <button className="btn btn-sm btn-danger" disabled={busy} onClick={() => remove(location, copy.name)}>Delete</button>}
           </div></td>
         </tr>)}</tbody>
       </table>
@@ -174,7 +187,7 @@ export default function BackupsPage() {
       <h2 className="p-4 text-lg font-semibold">Saved backups</h2>
       {status && list(status.external, "external")}
     </section>
-    <section className="card p-5 space-y-3">
+    {status?.can_restore && <section className="card p-5 space-y-3">
       <h2 className="text-lg font-semibold">Restore from a file</h2>
       <p>Restore replaces the current designs, results, and user accounts. Finish any pending test first.</p>
       <label className="inline-flex items-center gap-3">
@@ -186,14 +199,15 @@ export default function BackupsPage() {
             e.target.value = "";
           }} />
       </label>
-    </section>
+    </section>}
     {!!status?.recovery.length && <section className="card overflow-hidden">
       <h2 className="p-4 text-lg font-semibold">Copies saved before a restore</h2>
       {list(status.recovery, "recovery")}
     </section>}
     {ready && <Modal title="Replace current D-TECT data?" onClose={busy ? undefined : () => setReady(undefined)}>
       <p className="break-all font-medium">{"file" in ready ? ready.file.name : ready.name}</p>
-      <p className="my-4">D-TECT will save a recovery copy first. After the restore, everyone must sign in using the accounts and passwords from this backup.</p>
+      <p className="my-4">D-TECT will save a recovery copy first. After the restore, everyone must sign in again.
+        {superadmin && " Your superadmin password stays the same."}</p>
       {error && <p role="alert" className="mb-4 text-fail-600">{error}</p>}
       <button className="btn btn-danger" disabled={busy || running} onClick={restore}>
         {busy ? "Restoring…" : "Restore and replace data"}

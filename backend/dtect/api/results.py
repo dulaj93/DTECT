@@ -6,8 +6,9 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import PlainTextResponse
 
-from dtect.api.deps import current_user
+from dtect.api.deps import current_user, superadmin_user
 from dtect.storage import results as store
+from dtect.storage import workflow
 
 router = APIRouter(prefix="/api/results", tags=["results"], dependencies=[Depends(current_user)])
 
@@ -36,6 +37,16 @@ def get_result(day: str, stem: str):
         return store.load_result(f"{day}/{stem}")
     except (KeyError, ValueError):
         raise HTTPException(404, "Result not found")
+
+
+@router.delete("/{day}/{stem}")
+def delete_result(day: str, stem: str, user=Depends(superadmin_user)):
+    result_id = f"{day}/{stem}"
+    with workflow.database(write=True) as db:
+        if not db.execute("DELETE FROM attempts WHERE id = ?", (result_id,)).rowcount:
+            raise HTTPException(404, "Result not found")
+        workflow.audit(db, user["id"], "result deleted", result_id)
+    return {"ok": True}
 
 
 @router.get("/{day}/{stem}/csv")

@@ -165,6 +165,12 @@ class Share:
         with self.client.open_file(str(self.folder / name), "rb", **self.options) as handle:
             yield handle
 
+    def remove(self, name: str) -> None:
+        self.check_folder()
+        if not self.has_file(name):
+            raise FileNotFoundError(name)
+        self.client.remove(str(self.folder / name), **self.options)
+
     def publish(self, source: BinaryIO, name: str) -> PureWindowsPath:
         final = self.folder / name
         staging = str(self.folder / f".dtect-{uuid4().hex}.tmp")

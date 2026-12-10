@@ -2,6 +2,7 @@
 import subprocess
 import time
 from ipaddress import ip_network
+from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -39,12 +40,13 @@ def save_test_recipe(client, **changes):
     r.ratio_rules = generate_rules(r)
     data = r.to_json()
     data.update(changes)
-    old = workflow.design(r.transformer_id)
+    transformer_id = data["transformer_id"]
+    old = workflow.design(transformer_id)
     query = f"?base={old['revision']}" if old else ""
-    resp = client.put(f"/api/recipes/{r.transformer_id}{query}", json=data)
+    resp = client.put(f"/api/recipes/{transformer_id}{query}", json=data)
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    endpoint = f"/api/recipes/{r.transformer_id}/{body['revision']}/review"
+    endpoint = f"/api/recipes/{transformer_id}/{body['revision']}/review"
     assert client.post(endpoint, json={"action": "submit"}).status_code == 200
     sign_in(client, "quality")
     approved = client.post(endpoint, json={"action": "approve"})
@@ -273,7 +275,9 @@ def test_supervisors_manage_operator_temporary_passwords(client):
     assert client.put("/api/accounts/admin", json=temporary).status_code == 403
     assert client.put(new_operator, json={**temporary, "role": "supervisor"}).status_code == 403
     assert client.put(new_operator, json=temporary).status_code == 200
-    assert client.put(new_operator, json={**temporary, "active": False}).status_code == 403
+    assert client.put(new_operator, json={"role": "operator", "active": False}).status_code == 200
+    assert login("new-shift-operator", "4927").status_code == 401
+    assert client.put(new_operator, json={"role": "operator", "active": True}).status_code == 200
 
     assert login("new-shift-operator", "4927").json()["password_change_required"]
     assert client.get("/api/run").status_code == 403
@@ -294,6 +298,75 @@ def test_supervisors_manage_operator_temporary_passwords(client):
     assert change("8192", "67193").status_code == 200
     assert change("67193", "6834").status_code == 200
     assert login("new-shift-operator", "6834").json()["password_change_required"] is False
+    sign_in(client, "admin")
+
+
+def test_sessions_expire_without_activity_and_logout_revokes_cookie(client, monkeypatch):
+    now = int(time.time())
+    monkeypatch.setattr(workflow, "time", SimpleNamespace(time=lambda: now))
+    sign_in(client, "admin")
+    before = client.cookies.get(workflow.COOKIE)
+    now += 899
+    assert client.get("/api/session").json()["id"] == "admin"
+    assert client.post("/api/session/activity").status_code == 200
+    now += 899
+    assert client.get("/api/session").json()["id"] == "admin"
+    now += 1
+    assert client.get("/api/session").json() is None
+    assert client.post("/api/session/activity").status_code == 401
+    runner = client.app.state.runner
+    with monkeypatch.context() as armed:
+        armed.setattr(runner, "operator", "admin")
+        armed.setattr(runner, "scan_permit", "pending-scan")
+        assert client.post("/api/logout").status_code == 200
+        assert runner.scan_permit is None
+    sign_in(client, "admin")
+    current = client.cookies.get(workflow.COOKIE)
+    assert current != before
+    assert client.post("/api/logout").status_code == 200
+    assert workflow.identity(current) is None
+    sign_in(client, "admin")
+
+
+def test_superadmin_aliases_and_deletion_permissions(client):
+    sign_in(client, "admin")
+    design = save_test_recipe(client, transformer_id="deletion-test")
+    path = "/api/recipes/deletion-test"
+    account = "/api/accounts/delete-me"
+    assert client.put(account, json={"role": "operator", "password": "1234"}).status_code == 200
+    result_id = results.save_result({"transformer_id": "deletion-test", "serial": "DELETE-001", "steps": [],
+                                     "started_at": "2020-01-01T08:00:00", "verdict": "PASS"})
+    result = f"/api/results/{result_id}"
+    assert client.put("/api/accounts/T7254", json={"role": "operator", "password": "1234"}).status_code == 403
+    assert client.put(account, json={"role": "operator", "active": False}).status_code == 200
+    assert client.put(path + "/availability", json={"enabled": False}).status_code == 200
+    assert client.delete(path).status_code == 403
+    assert client.delete(account).status_code == 403
+    assert client.delete(result).status_code == 403
+    workflow.set_account("test", "disable-supervisor", "supervisor", "testing-only-123")
+    sign_in(client, "disable-supervisor")
+    assert client.put(path + "/availability", json={"enabled": True}).status_code == 200
+    assert client.put(path + "/availability", json={"enabled": False}).status_code == 200
+    assert client.delete(path).status_code == 403
+    sign_in(client, "op")
+    assert client.get(path).status_code == 404
+    assert client.post("/api/run/order", json={"transformer_id": "deletion-test", "revision": design["revision"],
+                                                "order_ref": "DISABLED-ORDER"}).status_code == 400
+    workflow.set_account("local setup", workflow.SUPERADMIN_ID, "superadmin", "testing-only-123", bootstrap=True)
+    for alias in ("T07254", "t07254", "T7254"):
+        assert client.post("/api/login", json={"id": alias, "password": "wrong"}).status_code == 401
+        sign_in(client, alias)
+        assert client.get("/api/session").json()["role"] == "superadmin"
+    assert client.get("/api/settings").status_code == 200
+    assert client.delete("/api/accounts/T7254").status_code == 403
+    assert client.delete(path).status_code == 200
+    assert client.get(result).status_code == 200
+    assert client.delete(account).status_code == 200
+    assert client.delete(result).status_code == 200
+    assert client.get(result).status_code == 404
+    audit = client.get("/api/audit").json()
+    assert any(row["action"] == "account deleted" for row in audit)
+    assert client.delete(f"/api/audit/{audit[0]['number']}").status_code == 200
     sign_in(client, "admin")
 
 
@@ -351,7 +424,10 @@ def test_pi_poweroff_available_to_local_bench_when_idle(client, monkeypatch, acc
     assert client.post(url, headers={"Host": "external.test"}).status_code == 403
     assert client.post(url, headers={"Origin": "http://external.test"}).status_code == 403
     client.post("/api/logout")
-    if account:
+    if account == "superadmin":
+        workflow.set_account("local setup", workflow.SUPERADMIN_ID, account, "testing-only-123", bootstrap=True)
+        sign_in(client, workflow.SUPERADMIN_ID)
+    elif account:
         workflow.set_account("test", "poweroff-test", account, "testing-only-123",
                              temporary_password=account == "supervisor")
         sign_in(client, "poweroff-test")

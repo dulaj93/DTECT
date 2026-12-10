@@ -233,3 +233,21 @@ def test_recovery_preserves_pending_password_changes_and_accepts_old_backups(sta
     backups.restore(path, "admin", "old-format")
     token = workflow.login("admin", PASSWORD)
     assert not workflow.identity(token)["password_change_required"]
+
+
+def test_superadmin_controls_restore_without_replacing_their_credentials(station):
+    workflow.set_account("local setup", workflow.SUPERADMIN_ID, "superadmin", "first-owner-password", bootstrap=True)
+    recipe = auto_assign_relays(make_recipe())
+    workflow.save_design(recipe, "admin", None)
+    design_id = recipe.transformer_id
+    assert workflow.set_design_enabled(design_id, False, "admin")
+    path = station / "owner-backup.sqlite3"
+    backups.snapshot(path)
+    workflow.set_account("local setup", workflow.SUPERADMIN_ID, "superadmin", "new-owner-password", bootstrap=True)
+    assert workflow.set_design_enabled(design_id, True, "admin")
+    with pytest.raises(PermissionError, match="Only the station superadmin"):
+        backups.restore(path, "admin", "unprivileged restore")
+    backups.restore(path, workflow.SUPERADMIN_ID, "superadmin restore")
+    assert workflow.login("T7254", "new-owner-password")
+    assert workflow.login("T07254", "first-owner-password") is None
+    assert workflow.design(design_id)["disabled"] == 1

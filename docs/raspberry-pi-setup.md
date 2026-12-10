@@ -27,7 +27,7 @@ sudo umount /mnt/dtect-install
 
 cd ~/DTECT
 sudo bash deploy/pi/setup_pi.sh
-PYTHONPATH=backend .venv/bin/python -m dtect.create_admin
+PYTHONPATH=backend .venv/bin/python -m dtect.create_admin --superadmin
 sudo bash deploy/pi/setup_kiosk.sh
 ```
 

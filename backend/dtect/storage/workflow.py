@@ -16,11 +16,13 @@ from dtect import config
 from dtect.storage import recipes
 
 COOKIE = "dtect_session"
-ROLES = ("operator", "supervisor", "engineer", "quality", "maintenance", "admin")
-DESIGN_AUTHOR_ROLES = ("supervisor", "engineer", "admin")
+SUPERADMIN_ID = "t07254"
+ADMIN_ROLES = ("admin", "superadmin")
+ROLES = ("operator", "supervisor", "engineer", "quality", "maintenance", *ADMIN_ROLES)
+DESIGN_AUTHOR_ROLES = ("supervisor", "engineer", *ADMIN_ROLES)
 DESIGN_ROLES = (*DESIGN_AUTHOR_ROLES, "quality")
-SERVICE_ROLES = ("maintenance", "admin")
-SESSION_SECONDS = 8 * 60 * 60
+SERVICE_ROLES = ("maintenance", *ADMIN_ROLES)
+SESSION_SECONDS = 15 * 60
 PASSWORD_MIN = 4
 PASSWORD_MAX = 128
 _PASSWORD = PasswordHasher()
@@ -68,6 +70,7 @@ def initialize() -> None:
             );
             CREATE UNIQUE INDEX IF NOT EXISTS one_approved_design
                 ON designs(id) WHERE status = 'approved';
+            CREATE TABLE IF NOT EXISTS disabled_designs (id TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS attempts (
                 id TEXT PRIMARY KEY, day TEXT NOT NULL, payload TEXT NOT NULL
             );
@@ -96,6 +99,12 @@ def initialize() -> None:
 
             import_legacy(db)
             db.execute("INSERT INTO metadata VALUES ('imported_legacy_attempts')")
+        if not db.execute("SELECT 1 FROM metadata WHERE key = 'superadmin_provisioned'").fetchone():
+            owner = resolve_account(db, SUPERADMIN_ID)
+            if db.execute("UPDATE accounts SET role = 'superadmin' WHERE id = ?", (owner,)).rowcount:
+                audit(db, "local setup", "superadmin assigned", owner)
+            db.execute("DELETE FROM sessions")
+            db.execute("INSERT INTO metadata VALUES ('superadmin_provisioned')")
 
 
 def audit(db, actor: str, action: str, target: str) -> None:
@@ -114,20 +123,48 @@ def _hash_password(password: str) -> str:
     return _PASSWORD.hash(password)
 
 
+def account_id(value: str) -> str:
+    account = value.strip().lower()
+    if re.fullmatch(r"t[0-9]{1,5}", account):
+        return "t" + account[1:].zfill(5)
+    return account
+
+
+def resolve_account(db, value: str) -> str:
+    """Resolve aliases while keeping existing IDs used by designs and results."""
+    canonical = account_id(value)
+    if not re.fullmatch(r"t[0-9]{5}", canonical):
+        return canonical
+    digits = canonical[1:].lstrip("0") or "0"
+    variants = ["t" + digits.zfill(width) for width in range(len(digits), 6)]
+    placeholders = ", ".join("?" for _ in variants)
+    exact = value.strip().lower()
+    row = db.execute(f"""SELECT id FROM accounts WHERE id IN ({placeholders})
+                       ORDER BY role = 'superadmin' DESC, id = ? DESC, length(id) DESC LIMIT 1""",
+                     (*variants, exact)).fetchone()
+    return row["id"] if row else canonical
+
+
 def set_account(actor: str, account: str, role: str, password: str | None, active: bool = True,
-                *, bootstrap: bool = False, operator_only: bool = False, temporary_password: bool = False) -> None:
-    if not re.fullmatch(r"[a-z0-9_.-]{1,40}", account) or role not in ROLES:
+                *, bootstrap: bool = False, operator_only: bool = False, temporary_password: bool = False) -> str:
+    normalized = account_id(account)
+    if not re.fullmatch(r"[a-z0-9_.-]{1,40}", normalized) or role not in ROLES:
         raise ValueError("Enter a valid account ID and role")
+    if role == "superadmin" or normalized == SUPERADMIN_ID:
+        if not (bootstrap and role == "superadmin" and normalized == SUPERADMIN_ID and active and password):
+            raise PermissionError("Manage the superadmin password from local setup or Change password")
     hashed = _hash_password(password) if password is not None else None
     with database(write=True) as db:
+        account = resolve_account(db, account)
         current = db.execute("SELECT role, active FROM accounts WHERE id = ?", (account,)).fetchone()
         if operator_only:
             supervisor = db.execute("SELECT 1 FROM accounts WHERE id = ? AND role = 'supervisor' AND active = 1 "
                                     "AND password_change_required = 0", (actor,)).fetchone()
-            if (not supervisor or role != "operator" or not hashed
-                    or (current is not None and (current["role"] != "operator" or active != bool(current["active"])))):
-                raise PermissionError("Supervisors can create operator accounts and reset operator passwords.")
-        if bootstrap and db.execute("SELECT 1 FROM accounts WHERE role = 'admin' AND active = 1").fetchone():
+            if not supervisor or role != "operator" or (current is not None and current["role"] != "operator"):
+                raise PermissionError("Supervisors can manage operator accounts only")
+        if bootstrap and role == "admin" and db.execute(
+            "SELECT 1 FROM accounts WHERE role IN ('admin', 'superadmin') AND active = 1"
+        ).fetchone():
             raise ValueError("An active administrator already exists")
         if not bootstrap and actor == account:
             raise ValueError("Ask another administrator to change your account")
@@ -138,7 +175,7 @@ def set_account(actor: str, account: str, role: str, password: str | None, activ
                        (account, hashed, role, active, temporary_password))
         else:
             if current["role"] == "admin" and current["active"] and (role != "admin" or not active):
-                other = db.execute("SELECT 1 FROM accounts WHERE role = 'admin' AND active = 1 AND id != ?",
+                other = db.execute("SELECT 1 FROM accounts WHERE role IN ('admin', 'superadmin') AND active = 1 AND id != ?",
                                    (account,)).fetchone()
                 if not other:
                     raise ValueError("Keep at least one active administrator")
@@ -150,6 +187,20 @@ def set_account(actor: str, account: str, role: str, password: str | None, activ
             db.execute("DELETE FROM login_failures WHERE account = ?", (account,))
         action = "account created" if current is None else "password reset" if hashed else "account updated"
         audit(db, actor, action, account)
+        return account
+
+
+def delete_account(actor: str, account: str) -> bool:
+    if account_id(account) == SUPERADMIN_ID:
+        raise PermissionError("The superadmin account is required for recovery")
+    with database(write=True) as db:
+        account = resolve_account(db, account)
+        db.execute("DELETE FROM sessions WHERE account = ?", (account,))
+        db.execute("DELETE FROM login_failures WHERE account = ?", (account,))
+        if not db.execute("DELETE FROM accounts WHERE id = ?", (account,)).rowcount:
+            return False
+        audit(db, actor, "account deleted", account)
+        return True
 
 
 def _locked_out(db, account: str, now: int) -> bool:
@@ -169,6 +220,7 @@ def _record_failure(db, account: str, now: int) -> None:
 def login(account: str, password: str) -> str | None:
     now = int(time.time())
     with database() as db:
+        account = resolve_account(db, account)
         if _locked_out(db, account, now):
             return None
         row = db.execute("SELECT password, active FROM accounts WHERE id = ?", (account,)).fetchone()
@@ -243,12 +295,45 @@ def identity(token: str) -> dict | None:
         return {**dict(row), "password_change_required": bool(row["password_change_required"])} if row else None
 
 
+def renew_session(token: str) -> bool:
+    if not token:
+        return False
+    with database(write=True) as db:
+        now = int(time.time())
+        return bool(db.execute("""UPDATE sessions SET expires = ? WHERE token = ? AND expires > ?
+                               AND account IN (SELECT id FROM accounts WHERE active = 1)""",
+                               (now + SESSION_SECONDS, digest(token), now)).rowcount)
+
+
+def set_design_enabled(transformer_id: str, enabled: bool, actor: str) -> bool:
+    with database(write=True) as db:
+        if not db.execute("SELECT 1 FROM designs WHERE id = ?", (transformer_id,)).fetchone():
+            return False
+        if enabled:
+            changed = db.execute("DELETE FROM disabled_designs WHERE id = ?", (transformer_id,)).rowcount
+        else:
+            changed = db.execute("INSERT OR IGNORE INTO disabled_designs VALUES (?)", (transformer_id,)).rowcount
+        if changed:
+            audit(db, actor, "design enabled" if enabled else "design disabled", transformer_id)
+        return True
+
+
+def delete_design(transformer_id: str, actor: str) -> bool:
+    with database(write=True) as db:
+        if not db.execute("DELETE FROM designs WHERE id = ?", (transformer_id,)).rowcount:
+            return False
+        db.execute("DELETE FROM disabled_designs WHERE id = ?", (transformer_id,))
+        audit(db, actor, "design deleted", transformer_id)
+        return True
+
+
 def design(transformer_id: str, *, revision: int | None = None, approved: bool = False,
            author: str | None = None):
     with database() as db:
         return db.execute("""
-            SELECT * FROM designs WHERE id = ? AND (? IS NULL OR revision = ?)
-              AND (? = 0 OR status = 'approved')
+            SELECT *, EXISTS(SELECT 1 FROM disabled_designs WHERE disabled_designs.id = designs.id) AS disabled
+            FROM designs WHERE id = ? AND (? IS NULL OR revision = ?)
+              AND (? = 0 OR (status = 'approved' AND NOT EXISTS (SELECT 1 FROM disabled_designs WHERE id = designs.id)))
               AND (? IS NULL OR author = ? OR status = 'approved')
             ORDER BY revision DESC LIMIT 1
         """, (transformer_id, revision, revision, approved, author, author)).fetchone()
@@ -258,7 +343,9 @@ def designs(*, approved: bool = False, author: str | None = None):
     with database() as db:
         return db.execute("""
             WITH visible AS (
-                SELECT * FROM designs WHERE (? = 0 OR status = 'approved')
+                SELECT *, EXISTS(SELECT 1 FROM disabled_designs WHERE disabled_designs.id = designs.id) AS disabled
+                FROM designs WHERE (? = 0 OR (status = 'approved'
+                    AND NOT EXISTS (SELECT 1 FROM disabled_designs WHERE disabled_designs.id = designs.id)))
                   AND (? IS NULL OR author = ? OR status = 'approved')
             )
             SELECT * FROM visible AS d
