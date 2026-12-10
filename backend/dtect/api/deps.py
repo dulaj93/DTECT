@@ -49,4 +49,3 @@ def local_bench(request: Request) -> None:
 
 service_user = require_roles(*workflow.SERVICE_ROLES)
 production_user = require_roles("operator", "admin")
-station_power_user = require_roles("operator", *workflow.SERVICE_ROLES)

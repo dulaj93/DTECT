@@ -12,6 +12,7 @@ import os
 import threading
 from ipaddress import ip_network
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -87,8 +88,9 @@ def load_settings() -> Settings:
             if SETTINGS_FILE.exists():
                 _settings = Settings.model_validate_json(SETTINGS_FILE.read_text("utf-8"))
             else:
-                _settings = Settings()
-                _write(_settings)
+                defaults = Settings()
+                _write(defaults)
+                _settings = defaults
             if simulator_forced():
                 _settings.hardware.simulate = True
         return _settings
@@ -97,11 +99,20 @@ def load_settings() -> Settings:
 def save_settings(new: Settings) -> Settings:
     global _settings
     with _lock:
-        _settings = new
         _write(new)
+        _settings = new
         return new
 
 
 def _write(s: Settings) -> None:
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    SETTINGS_FILE.write_text(json.dumps(s.model_dump(), indent=2), "utf-8")
+    file = NamedTemporaryFile(mode="w", encoding="utf-8", dir=CONFIG_DIR, suffix=".tmp", delete=False)
+    staged = Path(file.name)
+    try:
+        with file:
+            json.dump(s.model_dump(), file, indent=2)
+            file.flush()
+            os.fsync(file.fileno())
+        staged.replace(SETTINGS_FILE)
+    finally:
+        staged.unlink(missing_ok=True)

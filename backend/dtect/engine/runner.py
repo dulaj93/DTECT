@@ -374,9 +374,8 @@ class TestRunner:
             self._sleep(st.run.supply_settle_s if st.supply.mode == "auto" else 0.5)
             self._check_input(v1, level)
 
-            # 2. steps — every result is confirmed by repeated, independent measurements:
-            #    PASS needs pass_confirmations passing checks, FAIL needs fail_confirmations
-            #    failing checks; each re-check re-makes the route and reads fresh values.
+            # 2. Each step uses one route and settles once. Every confirmation
+            #    reads fresh voltage and phase samples on that route.
             need_pass = max(2, st.run.pass_confirmations)   # policy: never fewer than 2 / 3
             need_fail = max(3, st.run.fail_confirmations)
             for i, step in enumerate(self.steps):
@@ -397,11 +396,9 @@ class TestRunner:
                                           f"{fails} fail{'s' if fails > 1 else ''} so far)")
                     else:
                         self._set_message(f"Confirming {step['label']} (check {n})")
-                    if n > 1:
-                        self.bench.open_all()          # re-make the contacts for an independent check
-                        self._sleep(0.3)
-                    self._switch_output(self.bench.route, route)
-                    self._sleep(st.run.settle_s)
+                    if n == 1:
+                        self._switch_output(self.bench.route, route)
+                        self._sleep(st.run.settle_s)
                     a = self._measure(step, v1, v2, exc_nominal)
                     attempts.append(a)
                     if a["passed"]:
@@ -500,7 +497,7 @@ class TestRunner:
             raise RunError(f"{reason} (confirmed on {bad} checks)")
 
     def _measure(self, step: dict, v1: MeterBase, v2: MeterBase, exc_nominal: float) -> dict:
-        """One independent check of a step (route already closed and settled)."""
+        """Collect fresh voltage and phase samples concurrently on the settled route."""
         rs = self.bench.settings.run
         since = time.time()
         cancel_voltages = threading.Event()

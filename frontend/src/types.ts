@@ -116,7 +116,7 @@ export interface RunStep extends Step {
   phase_percent?: number | null;   // average share of HIGH on the phase input
   spread?: number | null;          // max − min of the V2 readings used
   error?: string | null;           // e.g. "V2 reading not stable"
-  checks?: string;                 // "2✓ 0✗": passing / failing independent checks
+  checks?: string;                 // "2✓ 0✗": passing / failing checks
   attempts?: { measured: number | null; applied: number | null; passed: boolean; error: string | null }[];
   passed?: boolean;
 }

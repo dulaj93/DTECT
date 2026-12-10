@@ -11,6 +11,10 @@
 
 The red **STOP** button at the bench requests relay and supply shutdown. If the station reports that shutdown commands were unconfirmed, check the bench locally before continuing.
 
+On the Raspberry Pi bench, **System shutdown** is available on the sign-in screen and from every account. Finish the test and pause scanning before shutting down. Wait for the Pi to shut down before switching off external power.
+
+Use **Zoom in** on a schematic to enlarge the leads and numbers, then scroll to the winding you need. Select **Fit** to see the full diagram again. A `*` beside a lead number marks the winding start when it shares its colour with another lead on that winding.
+
 Tap a text field to open the on-screen keyboard. The unit serial field stays ready for the scanner, with **Keypad** available for manual entry.
 
 Every signed-in role can browse **Results** by date or order reference, open individual measurements, and download CSV files.
@@ -48,7 +52,7 @@ Open an in-review revision from **Designs**. Use its tabs to inspect the saved p
 
 - **Service** has manual relay and supply controls, phase readings, live meters, and the controller console.
 - On the Pi, Maintenance and Admin can choose **Service → Exit to Raspberry Pi** after finishing the order. Sign in at the Linux prompt with the Pi account. [Kiosk and maintenance manual](maintenance-guide.md)
-- **Settings** has meter assignments, the supply mode, measurement timings and thresholds, and the simulator setting.
+- **Settings** has meter assignments, the supply mode, measurement timings and thresholds, and the simulator setting. **Save settings** applies the changes to all accounts on the station and preserves them across restarts.
 - To reload the Calibration TF timing profile, select **Restore measurement defaults** under **Measurement**, then **Save settings**.
 - **Accounts** lets administrators manage all accounts. Supervisors can create operator accounts and reset operator passwords.
 - Sign in with the temporary password supplied when an account is created or reset, then choose a new password of at least four characters. Use **Change password** in the app header to update it later.

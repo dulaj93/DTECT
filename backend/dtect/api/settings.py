@@ -7,7 +7,7 @@ import subprocess
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from dtect.api.deps import local_bench, runner, service_user, station_power_user
+from dtect.api.deps import local_bench, runner, service_user
 from dtect.config import Settings, load_settings, save_settings, simulator_forced
 from dtect.engine.runner import TestRunner
 from dtect.storage import workflow
@@ -30,13 +30,13 @@ def put_settings(new: Settings, request: Request, r: TestRunner = Depends(runner
         old = load_settings()
         hardware_changed = (new.hardware != old.hardware or new.meters != old.meters
                             or new.supply.mode != old.supply.mode)
-        workflow.record(user["id"], "settings updated", new.station_name)
         save_settings(new)
         bench = request.app.state.bench
         if hardware_changed:
             bench.restart(new)
         else:
             bench.settings = new
+        workflow.record(user["id"], "settings updated", new.station_name)
     return new
 
 
@@ -77,12 +77,16 @@ def exit_to_terminal(r: TestRunner = Depends(runner), user=Depends(service_user)
 
 
 @router.post("/station/poweroff", dependencies=[Depends(local_bench)])
-def poweroff_station(r: TestRunner = Depends(runner), user=Depends(station_power_user)):
+def poweroff_station(request: Request, r: TestRunner = Depends(runner)):
     """Schedule an orderly system shutdown from the bench."""
+    if request.url.hostname not in ("localhost", "127.0.0.1", "::1"):
+        raise HTTPException(403, "Use the browser on the test bench")
     if not kiosk_exit_available():
         raise HTTPException(400, "System shutdown requires the installed D-TECT command")
+    user = workflow.identity(request.cookies.get(workflow.COOKIE, ""))
+    actor = user["id"] if user else "local sign-in screen"
     with r.shutdown(), r.bench.system_poweroff():
-        workflow.record(user["id"], "system shutdown requested", r.bench.settings.station_name)
+        workflow.record(actor, "system shutdown requested", r.bench.settings.station_name)
         try:
             subprocess.run(["sudo", "-n", DTECT_COMMAND, "poweroff"], check=True,
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)

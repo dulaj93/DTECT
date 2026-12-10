@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { ClipboardList, DatabaseBackup, FlaskConical, KeyRound, LogOut, PlayCircle, Power, Settings as SettingsIcon, Users, Wrench } from "lucide-react";
 import { api, reportError } from "./api";
@@ -30,15 +30,15 @@ const NAV: { to: string; label: string; icon: typeof Users; roles: Role[] | "all
   { to: "/backups", label: "Backups", icon: DatabaseBackup, roles: ["maintenance", "admin"] },
   { to: "/audit", label: "Audit", icon: ClipboardList, roles: ["quality", "maintenance", "admin"] },
 ];
+const BENCH_BROWSER = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 
-function Login() {
+function Login({ shutdown }: { shutdown: ReactNode }) {
   const setUser = useStore((s) => s.setUser);
   const restoreNotice = new URLSearchParams(location.search).has("restored");
   const [id, setId] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const benchBrowser = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -69,10 +69,11 @@ function Login() {
       </div>
       {error && <p role="alert" className="text-fail-600">{error}</p>}
       <button className="btn btn-primary w-full" disabled={busy} onPointerDown={keepTouchInputFocus}>{busy ? "Signing in…" : "Sign in"}</button>
-      {benchBrowser && <button type="button" className="btn btn-danger w-full"
+      {BENCH_BROWSER && <button type="button" className="btn btn-danger w-full"
         onPointerDown={keepTouchInputFocus} onClick={() => api.post("/api/run/estop").catch((e) => setError(e.message))}>STOP</button>}
+      {shutdown}
     </form>
-  </div></div>;
+  </div><Toasts /></div>;
 }
 
 export default function App() {
@@ -96,9 +97,25 @@ export default function App() {
     }
   }, [user]);
 
+  const poweroff = async () => {
+    if (!window.confirm("Shut down the system? Wait for shutdown to finish before switching off the power.")) return;
+    setPoweroffRequested(true);
+    try {
+      await api.post("/api/station/poweroff");
+      toast("System shutdown requested. Wait for shutdown to finish before switching off the power.");
+    } catch (e) {
+      setPoweroffRequested(false);
+      reportError(e);
+    }
+  };
+  const shutdown = (compact = false) => piControls && BENCH_BROWSER && (user?.station ?? true) && (
+    <button type="button" className={`btn ${compact ? "btn-sm" : "w-full"}`} onClick={poweroff}
+      disabled={running || poweroffRequested}><Power size={16} /> System shutdown</button>
+  );
+
   if (showWelcome) return <WelcomeScreen onContinue={() => setShowWelcome(false)} />;
   if (loading) return <div className="p-5">Connecting…</div>;
-  if (!user) return <Login />;
+  if (!user) return <Login shutdown={shutdown()} />;
 
   const signOut = () => api.post("/api/logout").then(() => {
     setEditPassword(false);
@@ -113,6 +130,7 @@ export default function App() {
         <button className="btn w-full" onPointerDown={keepTouchInputFocus} onClick={signOut}>Sign out</button>
         {user.station && <button className="btn btn-danger w-full" onPointerDown={keepTouchInputFocus}
           onClick={() => api.post("/api/run/estop").catch(reportError)}>STOP</button>}
+        {shutdown()}
       </section>
     </div>
     <Toasts />
@@ -123,17 +141,6 @@ export default function App() {
   const can = (path: string) => nav.some((item) => item.to === path);
   const home = nav[0]?.to ?? "/station-required";
   const stationControls = user.station && ["operator", "admin", "maintenance"].includes(user.role);
-  const poweroff = async () => {
-    if (!window.confirm("Shut down the system? Wait for shutdown to finish before switching off the power.")) return;
-    setPoweroffRequested(true);
-    try {
-      await api.post("/api/station/poweroff");
-      toast("System shutdown requested. Wait for shutdown to finish before switching off the power.");
-    } catch (e) {
-      setPoweroffRequested(false);
-      reportError(e);
-    }
-  };
   return (
     <div className="h-full flex flex-col">
       {stationControls && <StatusBar />}
@@ -144,8 +151,7 @@ export default function App() {
             <KeyRound size={16} /> Change password
           </button>
           <button className="btn btn-sm" onClick={signOut} disabled={running}><LogOut size={16} /> Sign out</button>
-          {stationControls && piControls && <button className="btn btn-sm" onClick={poweroff}
-            disabled={running || poweroffRequested}><Power size={16} /> System shutdown</button>}
+          {shutdown(true)}
         </div>
       </header>
       <div className="flex-1 flex min-h-0">

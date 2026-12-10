@@ -370,7 +370,7 @@ function StepTable({ steps, current }: { steps: RunStep[]; current: number }) {
               </td>
               <td>
                 <StatusPill status={s.status} />
-                {s.checks && <div className="text-xs text-slate-400 mt-1 tabular-nums" title="passing / failing independent checks">checks {s.checks}</div>}
+                {s.checks && <div className="text-xs text-slate-400 mt-1 tabular-nums" title="Passing / failing checks">checks {s.checks}</div>}
               </td>
             </tr>
           ))}

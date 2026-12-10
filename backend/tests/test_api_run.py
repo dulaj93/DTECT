@@ -17,7 +17,7 @@ from tests.test_sequence import make_recipe
 
 @pytest.fixture(scope="module")
 def client():
-    with TestClient(app, client=("127.0.0.1", 50000)) as c:
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 50000)) as c:
         for account, role in (("admin", "admin"), ("engineer", "engineer"), ("quality", "quality"), ("op", "operator")):
             workflow.set_account("test", account, role, "testing-only-123")
         sign_in(c, "admin")
@@ -118,8 +118,11 @@ def test_supervisor_can_create_and_submit_their_own_design(client):
     sign_in(client, "admin")
 
 
-def test_full_simulated_run_passes_and_saves(client):
+def test_full_simulated_run_passes_and_saves(client, monkeypatch):
     save_test_recipe(client)
+    bench = client.app.state.bench
+    route = Mock(wraps=bench.route)
+    monkeypatch.setattr(bench, "route", route)
     s = prepare(client, "SN-001")
     assert s["state"] == "confirm" and len(s["steps"]) == 5
     client.post("/api/run/confirm")
@@ -127,8 +130,9 @@ def test_full_simulated_run_passes_and_saves(client):
     assert done["verdict"] == "PASS", done["message"]
     assert client.app.state.bench.board.result_indicator == "PASS"
     assert all(st["status"] == "pass" for st in done["steps"])
-    # every PASS is confirmed by two independent checks
+    # Every PASS is confirmed twice while its route stays closed.
     assert all(st["checks"] == "2✓ 0✗" and len(st["attempts"]) == 2 for st in done["steps"])
+    assert route.call_count == len(done["steps"])
     assert done["session"] == {"tested": 1, "passed": 1, "failed": 0}
     rid = done["result_id"]
     day, stem = rid.split("/")
@@ -191,6 +195,34 @@ def test_settings_require_a_maintenance_account(client):
     assert client.put("/api/settings", json={}).status_code == 403
     sign_in(client, "admin")
     assert "service_pin" not in client.get("/api/settings").json()
+
+
+def test_admin_measurement_settings_persist_and_apply_to_operator_run(client, monkeypatch):
+    save_test_recipe(client)
+    original = client.get("/api/settings").json()
+    revised = {**original, "run": {**original["run"], "settle_s": 0.12, "phase_check": False}}
+    assert client.put("/api/settings", json=revised).json() == revised
+    try:
+        with monkeypatch.context() as reload:
+            reload.setattr(config, "_settings", None)
+            assert config.load_settings().model_dump() == revised
+        sign_in(client, "op")
+        revision = workflow.design("test_230", approved=True)["revision"]
+        start = client.post("/api/run/prepare", json={"transformer_id": "test_230", "revision": revision,
+                            "serial": "SETTINGS-OP", "order_ref": "SETTINGS-ORDER"})
+        assert start.status_code == 200, start.text
+        confirm = client.post("/api/run/confirm")
+        assert confirm.status_code == 200, confirm.text
+        done = wait_done(client)
+        assert done["verdict"] == "PASS", done["message"]
+        assert all(step["phase_percent"] is None for step in done["steps"])
+        result = client.get(f"/api/results/{done['result_id']}").json()
+        assert result["measurement_settings"] == revised["run"]
+    finally:
+        client.post("/api/run/estop")
+        client.post("/api/run/finish")
+        sign_in(client, "admin")
+        assert client.put("/api/settings", json=original).status_code == 200
 
 
 def test_results_are_readable_by_every_signed_in_role(client):
@@ -303,7 +335,8 @@ def test_exit_to_raspberry_pi_schedules_shutdown_only_for_the_installed_service(
     assert runner._closing is True
 
 
-def test_pi_poweroff_requires_local_operator_and_idle_bench(client, monkeypatch):
+@pytest.mark.parametrize("account", [None, *workflow.ROLES])
+def test_pi_poweroff_available_to_local_bench_when_idle(client, monkeypatch, account):
     from dtect.api import settings as settings_api
 
     runner = client.app.state.runner
@@ -314,17 +347,19 @@ def test_pi_poweroff_requires_local_operator_and_idle_bench(client, monkeypatch)
     remote = TestClient(app, base_url="https://dtect.test", client=("192.0.2.10", 50000))
     url = "/api/station/poweroff"
 
-    sign_in(remote, "op")
     assert remote.post(url).status_code == 403
-    sign_in(client, "engineer")
-    assert client.post(url).status_code == 403
-    sign_in(client, "op")
+    assert client.post(url, headers={"Host": "external.test"}).status_code == 403
+    assert client.post(url, headers={"Origin": "http://external.test"}).status_code == 403
+    client.post("/api/logout")
+    if account:
+        workflow.set_account("test", "poweroff-test", account, "testing-only-123",
+                             temporary_password=account == "supervisor")
+        sign_in(client, "poweroff-test")
     with monkeypatch.context() as busy:
         busy.setattr(runner, "scan_permit", "pending-scan")
         assert client.post(url).status_code == 400
     command.assert_not_called()
 
-    sign_in(client, "op")
     assert client.post(url).json() == {"ok": True}
     assert command.call_args.args[0] == ["sudo", "-n", settings_api.DTECT_COMMAND, "poweroff"]
     assert runner._closing

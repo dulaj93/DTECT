@@ -45,7 +45,7 @@ function SettingsForm() {
     setSaving(true);
     try {
       setS(await api.put<Settings>("/api/settings", s));
-      toast("Settings saved — hardware reconnected if needed", "success");
+      toast("Station settings saved for all accounts", "success");
     } catch (e) { reportError(e); } finally { setSaving(false); }
   };
 
@@ -125,7 +125,7 @@ function SettingsForm() {
             <RefreshCw size={16} /> Restore measurement defaults
           </button>
         </div>
-        <Field label="Settle time per step (s)"><NumberInput value={s.run.settle_s} onChange={(v) => edit((d) => { d.run.settle_s = v; })} /></Field>
+        <Field label="Settle time per step (s)" hint="Wait after switching relays before collecting samples"><NumberInput value={s.run.settle_s} onChange={(v) => edit((d) => { d.run.settle_s = v; })} /></Field>
         <Field label="Readings averaged" hint="Consecutive readings that must agree"><NumberInput value={s.run.samples} onChange={(v) => edit((d) => { d.run.samples = Math.max(1, Math.round(v)); })} /></Field>
         <Field label="Readings agree within (%)" hint={`or within ${s.run.stable_min_delta_v} V for low readings`}>
           <NumberInput value={s.run.stable_tolerance_percent} onChange={(v) => edit((d) => { d.run.stable_tolerance_percent = Math.max(0.1, v); })} />
@@ -133,7 +133,7 @@ function SettingsForm() {
         <Field label="Wait for steady reading (s)" hint="Step fails as “not stable” after this">
           <NumberInput value={s.run.stable_timeout_s} onChange={(v) => edit((d) => { d.run.stable_timeout_s = Math.max(1, v); })} />
         </Field>
-        <Field label="Checks to confirm a PASS" hint="Independent measurements that must all pass">
+        <Field label="Checks to confirm a PASS" hint="Number of passing checks with fresh samples">
           <NumberInput value={s.run.pass_confirmations} onChange={(v) => edit((d) => { d.run.pass_confirmations = Math.min(5, Math.max(2, Math.round(v))); })} />
         </Field>
         <Field label="Checks to confirm a FAIL" hint="A step fails only after this many failing measurements">
