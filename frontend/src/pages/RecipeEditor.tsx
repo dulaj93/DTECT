@@ -449,7 +449,7 @@ function RelaysTab({ recipe, update, setRecipe }: { recipe: Recipe; update: Upda
               <td className="text-slate-500 text-xs">{GROUP_TEXT[r.group]}</td>
               <td>
                 {r.group === "EN" ? (
-                  <span className="chip bg-amber-100 text-amber-800">{r.label === "Start" ? "EN+" : "EN-"}</span>
+                  <span className="chip bg-amber-100 text-amber-800">{r.label === "Start" ? "L" : "N"}</span>
                 ) : (
                   <select className="input input-sm" value={r.relay ?? ""}
                           onChange={(e) => update((d) => r.setRelay(d, e.target.value ? Number(e.target.value) : null))}>

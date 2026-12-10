@@ -5,8 +5,8 @@ import type { Recipe, Winding } from "../types";
 
 /**
  * Auto-drawn transformer: primary windings left of the core, secondary right.
- * Each lead shows its wire number (= relay number, EN+/EN- for the energized
- * winding's mains wires) and its wire colour. `highlight` marks the winding/tap
+ * Each lead shows its relay number (L/N for the energized winding's mains wires)
+ * and its wire colour. `highlight` marks the winding/tap
  * being measured right now.
  */
 
@@ -149,10 +149,10 @@ function WindingDraw({ W, w, side, row, energized, energizeTap, highlight, nameO
       )}
 
       <Lead x1={cx} y={yStart} x2={termX} color={w.wire_color_start} colorName={nameOf(w.wire_color_start)}
-            number={energized ? "EN+" : label(w.relay_a, "?")} hot={hiStart} side={side} glow={glow}
+            number={energized ? "L" : label(w.relay_a, "?")} hot={hiStart} side={side} glow={glow}
             markedStart={!!markedStart} />
       <Lead x1={cx} y={yEnd} x2={termX} color={w.wire_color_end} colorName={nameOf(w.wire_color_end)}
-            number={energized ? "EN-" : label(w.relay_b, "?")} hot={hiEnd} side={side} glow={glow} />
+            number={energized ? "N" : label(w.relay_b, "?")} hot={hiEnd} side={side} glow={glow} />
       {w.taps.map((t, i) => (
         <Lead key={i} x1={cx} y={tapY(i)} x2={termX + dir * -26} color={t.wire_color} colorName={nameOf(t.wire_color)}
               number={label(t.relay_b, "?")} hot={!!highlight && highlight.tap_index === i} side={side} glow={glow}
@@ -169,6 +169,7 @@ function Lead({ x1, y, x2, color, colorName, number, hot, side, tapLabel, glow, 
   const light = ["#ffffff", "#cbd5e1", "#eab308"].includes(color?.toLowerCase());
   // tap labels sit nearer the terminal so they clear the winding name beside the coil
   const mid = tapLabel ? x1 + (x2 - x1) * 0.66 : (x1 + x2) / 2;
+  const colorLabel = markedStart ? `${colorName || color}*` : colorName;
   return (
     <g filter={hot ? `url(#${glow})` : undefined}>
       {markedStart && <title>Marked start lead</title>}
@@ -177,13 +178,13 @@ function Lead({ x1, y, x2, color, colorName, number, hot, side, tapLabel, glow, 
       <line x1={x1} y1={y} x2={x2} y2={y} stroke={color} strokeWidth={5} strokeLinecap="round" />
       <circle cx={x1} cy={y} r={5} fill="#0f172a" />
       <text x={mid} y={y - 8} textAnchor="middle" className="fill-slate-500 text-[11px] font-semibold">
-        {tapLabel ? `${tapLabel} · ${colorName}` : colorName}
+        {tapLabel ? `${tapLabel} · ${colorLabel}` : colorLabel}
       </text>
       <g transform={`translate(${x2}, ${y})`}>
         <rect x={side === "left" ? -46 : 6} y={-13} width={40} height={26} rx={7}
               fill={hot ? "#16a34a" : "#0f172a"} />
         <text x={side === "left" ? -26 : 26} y={5} textAnchor="middle" className="text-[13px] font-bold" fill="white">
-          {number}{markedStart ? "*" : ""}
+          {number}
         </text>
       </g>
     </g>

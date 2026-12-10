@@ -13,7 +13,7 @@ The red **STOP** button at the bench requests relay and supply shutdown. If the 
 
 On the Raspberry Pi bench, **System shutdown** is available on the sign-in screen and from every account. Finish the test and pause scanning before shutting down. Wait for the Pi to shut down before switching off external power.
 
-Use **Zoom in** on a schematic to enlarge the leads and numbers, then scroll to the winding you need. Select **Fit** to see the full diagram again. A `*` beside a lead number marks the winding start when it shares its colour with another lead on that winding.
+Use **Zoom in** on a schematic to enlarge the leads and numbers, then scroll to the winding you need. Select **Fit** to see the full diagram again. A `*` beside a wire colour name, such as `Yellow*`, marks the winding start when it shares its colour with another lead on that winding.
 
 Tap a text field to open the on-screen keyboard. The unit serial field stays ready for the scanner, with **Keypad** available for manual entry.
 
@@ -31,7 +31,7 @@ updates as you type; the status chip shows how many problems remain):
    supply (normally P1). If the supply goes on a tap, select *supply on this tap*.
    The energized winding can have at most 4 measured taps (relays 37–40).
 3. **Relays** — press **Auto-assign relays**. Every lead gets its relay = wire number
-   (start 1–16, end/tap 17–32, energized taps 37–40; the energized mains leads are EN+/EN−).
+   (start 1–16, end/tap 17–32, energized taps 37–40). The energized mains leads are labelled **L** and **N**.
    Change any number if the harness differs, and pick each lead's wire colour.
 4. **Test steps** — generated automatically. Untick steps you do not want, adjust
    tolerance per step. Re-generating keeps these changes.
